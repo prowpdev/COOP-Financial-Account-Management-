@@ -9,7 +9,6 @@ import {
   Coins,
   BookOpen,
   BarChart3,
-  CheckCircle,
   FileSpreadsheet,
   ShieldCheck,
   ChevronLeft,
@@ -40,8 +39,7 @@ export type TabKey =
   | 'accounting'
   | 'reports'
   | 'reports_module'
-  | 'audit_logs'
-  | 'verification';
+  | 'audit_logs';
 
 interface SidebarProps {
   activeTab: TabKey;
@@ -182,15 +180,6 @@ export const SIDEBAR_MODULE_TOGGLES: SidebarModuleToggleItem[] = [
     description: 'CDA compliance audit trail',
     group: 'workspace',
     icon: ShieldCheck
-  },
-  {
-    key: 'feature_verification',
-    tabId: 'verification',
-    label: 'Flexibility Test Suite',
-    shortLabel: '15 Tests',
-    description: 'System verification diagnostics',
-    group: 'workspace',
-    icon: CheckCircle
   }
 ];
 
@@ -376,15 +365,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: 'Account',
       section: 'admin',
       alwaysShow: true
-    },
-    {
-      id: 'verification',
-      label: 'Flexibility Test Suite',
-      shortLabel: '15 Tests',
-      icon: CheckCircle,
-      badge: '15/15',
-      section: 'admin',
-      featureKey: 'feature_verification'
     }
   ];
 

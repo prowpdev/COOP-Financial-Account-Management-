@@ -646,64 +646,66 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
 
       {/* KPI Financial Movement Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Total Disbursed
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-white mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-1">
             {formatCurrency(summary.total_loans_disbursed)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Loan Releases</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5">Loan Releases</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Principal Repaid
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-emerald-400 mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-400 mt-1">
             {formatCurrency(summary.total_principal_collected)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Credits Applied</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5">Credits Applied</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Interest Collected
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-amber-400 mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-1">
             {formatCurrency(summary.total_interest_collected)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Revenue Realized</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5">Revenue Realized</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Outstanding Loans
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-rose-400 mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-rose-400 mt-1">
             {formatCurrency(summary.total_outstanding_loans)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Remaining Principal</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5">Remaining Principal</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Savings Deposits
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-teal-400 mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-teal-400 mt-1">
             {formatCurrency(summary.total_savings_balance)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Member Net Savings</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5">Member Net Savings</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-sm">
-          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+          <span className="text-[11px] uppercase font-semibold text-slate-400 block tracking-wider">
             Share Capital (CBU)
           </span>
-          <p className="text-sm sm:text-base font-bold font-mono text-indigo-400 mt-1">
+          <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-indigo-400 mt-1">
             {formatCurrency(summary.total_share_capital_balance)}
           </p>
-          <span className="text-[10px] text-slate-500 block mt-0.5">{summary.total_shares_count.toLocaleString()} Total Shares</span>
+          <span className="text-[11px] text-slate-400 block mt-0.5 tabular-nums">
+            {summary.total_shares_count.toLocaleString()} Shares
+          </span>
         </div>
       </div>
 
@@ -714,25 +716,22 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-950/70 border border-slate-800 rounded-xl">
             <button
               onClick={() => setLedgerType('all')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 ledgerType === 'all'
                   ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>All Ledgers</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-900/60 font-mono">
-                {accounts.length}
-              </span>
+              <span>All Ledgers · {accounts.length}</span>
             </button>
 
             <button
               onClick={() => setLedgerType('loans')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 ledgerType === 'loans'
                   ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               <CreditCard className="w-3.5 h-3.5" />
@@ -741,10 +740,10 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
 
             <button
               onClick={() => setLedgerType('savings')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 ledgerType === 'savings'
                   ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               <PiggyBank className="w-3.5 h-3.5" />
@@ -753,10 +752,10 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
 
             <button
               onClick={() => setLedgerType('share_capital')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 ledgerType === 'share_capital'
                   ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               <Landmark className="w-3.5 h-3.5" />
@@ -769,16 +768,15 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
             <div className="flex items-center p-1 bg-slate-950/70 border border-slate-800 rounded-xl text-xs">
               <button
                 onClick={() => setViewMode('excel')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center space-x-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg font-semibold transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap ${
                   viewMode === 'excel'
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Excel View</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-900/60 font-mono">
-                  {excelSubTab === 'entries' ? filteredEntries.length : filteredAccounts.length}
+                <span>
+                  Excel View · {excelSubTab === 'entries' ? filteredEntries.length : filteredAccounts.length}
                 </span>
               </button>
 
@@ -940,11 +938,11 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+              <div className="flex flex-wrap items-end gap-3">
                 {/* Status Filter */}
                 <div className="w-44">
-                  <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 block">
+                  <label className="text-[11px] text-slate-300 font-medium mb-1 block">
                     Account Status
                   </label>
                   <select
@@ -962,23 +960,24 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                 </div>
 
                 {/* Search Input */}
-                <div className="w-60">
-                  <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 block">
+                <div className="w-64">
+                  <label className="text-[11px] text-slate-300 font-medium mb-1 block">
                     Particulars / Ref Search
                   </label>
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="Search ref #, particulars..."
+                      placeholder="Search account #, ref #, particulars..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                     />
                     {searchQuery && (
                       <button
+                        type="button"
                         onClick={() => setSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
                       >
                         ✕
                       </button>
@@ -987,12 +986,24 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                 </div>
               </div>
 
-              {/* Inherited context note */}
-              <div className="text-[11px] text-slate-400 flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>
-                  Synchronized with universal header filters (Branch: <strong className="text-white">{activeBranchName}</strong> · Period: <strong className="text-white">{periodName}</strong>)
-                </span>
+              {/* Dedicated Subsidiary Ledger CSV & Official Print Actions */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Export SL CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPrintModal()}
+                  className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Official SL / PDF</span>
+                </button>
               </div>
             </div>
           )}

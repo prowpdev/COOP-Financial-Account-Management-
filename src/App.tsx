@@ -17,7 +17,6 @@ import { AccountingModule } from './components/operations/AccountingModule';
 import { FinancialReportsView } from './components/reports/FinancialReportsView';
 import { ReportsModule } from './components/reports/ReportsModule';
 import { AuditLogsView } from './components/compliance/AuditLogsView';
-import { FlexibilityTestSuite } from './components/verification/FlexibilityTestSuite';
 import { SuperAdminConsole } from './components/admin/SuperAdminConsole';
 import { AuthModal } from './components/auth/AuthModal';
 import { AuthPortal } from './components/auth/AuthPortal';
@@ -57,8 +56,7 @@ const VALID_TABS: TabKey[] = [
   'accounting',
   'reports',
   'reports_module',
-  'audit_logs',
-  'verification'
+  'audit_logs'
 ];
 
 const TAB_ALIASES: Record<string, TabKey> = {
@@ -90,9 +88,6 @@ const TAB_ALIASES: Record<string, TabKey> = {
   finance: 'accounting',
   audit: 'audit_logs',
   logs: 'audit_logs',
-  diagnostics: 'verification',
-  tests: 'verification',
-  test: 'verification',
   custom_fields: 'member_fields',
   customfields: 'member_fields',
   fields: 'member_fields',
@@ -318,8 +313,8 @@ export default function App() {
         share_capital: 'Share Capital (CBU)',
         accounting: 'Books of Accounts & General Ledger',
         reports: 'Financial Statements',
-        audit_logs: 'CDA Audit Trail',
-        verification: 'Flexibility Test Suite'
+        reports_module: 'Reports & Ledger Workbench',
+        audit_logs: 'CDA Audit Trail'
       };
       const titleName = titleMap[activeTab] || 'Management';
       document.title = `${titleName} | ${profile.name || 'Cooperative System'}`;
@@ -631,7 +626,6 @@ export default function App() {
       <Header
         cooperativeName={profile.name}
         currentUser={currentUser}
-        onOpenVerification={() => navigateToTab('verification')}
         onResetSeed={handleReloadApp}
         isResetting={isResetting}
         isSidebarCollapsed={isSidebarCollapsed}
@@ -852,8 +846,6 @@ export default function App() {
               coopProfile={profile}
             />
           )}
-
-          {activeTab === 'verification' && <FlexibilityTestSuite />}
         </main>
       </div>
 

@@ -603,63 +603,53 @@ export const AccountLedgerReport: React.FC<AccountLedgerReportProps> = ({
           </div>
         ) : (
           /* Streamlined Contextual Controls (Zero Redundant Inputs) */
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
-              {/* Account Switcher */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center space-x-1">
-                  <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Drilldown GL Account</span>
-                  <span className="text-slate-500 font-normal">({accounts.length})</span>
-                </label>
-                <SearchableSelect
-                  options={accountOptions}
-                  value={accountId}
-                  onChange={handleAccountChange}
-                  placeholder="Select account to drilldown..."
-                  searchPlaceholder="Filter accounts by code, name, or GL type..."
-                  showGLTypeBadge={true}
-                  alwaysShowSearch={true}
-                  minOptionsForSearch={6}
-                />
-              </div>
-
-              {/* Transaction Type / Source Filter */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center space-x-1">
-                  <Filter className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Transaction Type / Source</span>
-                </label>
-                <select
-                  value={selectedSourceType}
-                  onChange={e => setSelectedSourceType(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="all">All Transaction Types</option>
-                  <optgroup label="Loan Operations">
-                    <option value="LOAN_ALL">All Loan Transactions (Releases & Repayments)</option>
-                    <option value="LOAN_RELEASE">Loan Releases / Disbursements</option>
-                    <option value="LOAN_PAYMENT">Loan Payments / Principal Amortizations</option>
-                  </optgroup>
-                  <optgroup label="Savings & Equity">
-                    <option value="SAVINGS">Savings Deposits & Withdrawals</option>
-                    <option value="SHARE_CAPITAL">Share Capital (CBU) Contributions</option>
-                  </optgroup>
-                  <optgroup label="Cash & Journal Vouchers">
-                    <option value="CASH_RECEIPT">Cash Receipts (Official Receipts - OR)</option>
-                    <option value="DISBURSEMENT">Cash Disbursements (Check / Voucher - CD)</option>
-                    <option value="JOURNAL_ENTRY">General Journal Vouchers (JV)</option>
-                  </optgroup>
-                </select>
-              </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Account Switcher */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center space-x-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Drilldown GL Account</span>
+                <span className="text-slate-400 font-normal tabular-nums">({accounts.length})</span>
+              </label>
+              <SearchableSelect
+                options={accountOptions}
+                value={accountId}
+                onChange={handleAccountChange}
+                placeholder="Select account to drilldown..."
+                searchPlaceholder="Filter accounts by code, name, or GL type..."
+                showGLTypeBadge={true}
+                alwaysShowSearch={true}
+                minOptionsForSearch={6}
+              />
             </div>
 
-            {/* Inherited context note */}
-            <div className="text-[11px] text-slate-400 flex items-center space-x-1.5 shrink-0 self-end md:self-center">
-              <span className="text-emerald-400">✓</span>
-              <span>
-                Synchronized with universal header filters (Member & Date/Period)
-              </span>
+            {/* Transaction Type / Source Filter */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center space-x-1.5">
+                <Filter className="w-3.5 h-3.5 text-amber-400" />
+                <span>Transaction Type / Source</span>
+              </label>
+              <select
+                value={selectedSourceType}
+                onChange={e => setSelectedSourceType(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+              >
+                <option value="all">All Transaction Types</option>
+                <optgroup label="Loan Operations">
+                  <option value="LOAN_ALL">All Loan Transactions (Releases & Repayments)</option>
+                  <option value="LOAN_RELEASE">Loan Releases / Disbursements</option>
+                  <option value="LOAN_PAYMENT">Loan Payments / Principal Amortizations</option>
+                </optgroup>
+                <optgroup label="Savings & Equity">
+                  <option value="SAVINGS">Savings Deposits & Withdrawals</option>
+                  <option value="SHARE_CAPITAL">Share Capital (CBU) Contributions</option>
+                </optgroup>
+                <optgroup label="Cash & Journal Vouchers">
+                  <option value="CASH_RECEIPT">Cash Receipts (Official Receipts - OR)</option>
+                  <option value="DISBURSEMENT">Cash Disbursements (Check / Voucher - CD)</option>
+                  <option value="JOURNAL_ENTRY">General Journal Vouchers (JV)</option>
+                </optgroup>
+              </select>
             </div>
           </div>
         )}
@@ -779,60 +769,62 @@ export const AccountLedgerReport: React.FC<AccountLedgerReportProps> = ({
         </div>
 
         {/* Live Active Filters & Dynamic KPI Strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 text-xs">
-          <div className="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-slate-400 text-[10px] block uppercase font-medium">Filtered Records</span>
-            <div className="flex items-center space-x-1.5 mt-0.5">
-              <span className="text-base font-bold text-white">{rows.length}</span>
-              <span className="text-[11px] text-slate-500">of {sourceRows.length} lines</span>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 text-xs">
+          <div className="bg-slate-950/80 rounded-xl p-3 border border-slate-800">
+            <span className="text-slate-400 text-[11px] block uppercase font-semibold">Filtered Records</span>
+            <div className="flex items-baseline space-x-1.5 mt-1">
+              <span className="text-base font-bold font-mono tabular-nums text-white">{rows.length}</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">of {sourceRows.length} lines</span>
             </div>
           </div>
 
-          <div className="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-slate-400 text-[10px] block uppercase font-medium">Period Total Debits</span>
-            <span className="text-base font-bold text-emerald-400 font-mono mt-0.5 block">{money(totals.debit)}</span>
+          <div className="bg-slate-950/80 rounded-xl p-3 border border-slate-800">
+            <span className="text-slate-400 text-[11px] block uppercase font-semibold">Period Total Debits</span>
+            <span className="text-base font-bold text-emerald-400 font-mono tabular-nums mt-1 block">{money(totals.debit)}</span>
           </div>
 
-          <div className="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-slate-400 text-[10px] block uppercase font-medium">Period Total Credits</span>
-            <span className="text-base font-bold text-blue-400 font-mono mt-0.5 block">{money(totals.credit)}</span>
+          <div className="bg-slate-950/80 rounded-xl p-3 border border-slate-800">
+            <span className="text-slate-400 text-[11px] block uppercase font-semibold">Period Total Credits</span>
+            <span className="text-base font-bold text-blue-400 font-mono tabular-nums mt-1 block">{money(totals.credit)}</span>
           </div>
 
-          <div className="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-slate-400 text-[10px] block uppercase font-medium">Ending Balance</span>
-            <span className="text-base font-bold text-white font-mono mt-0.5 block">
+          <div className="bg-slate-950/80 rounded-xl p-3 border border-slate-800">
+            <span className="text-slate-400 text-[11px] block uppercase font-semibold">Ending Balance</span>
+            <span className="text-base font-bold text-white font-mono tabular-nums mt-1 block">
               {money(rows.at(-1)?.balance ?? openingBalance)}
             </span>
           </div>
         </div>
 
-        {/* Active Filter Callout Badge */}
+        {/* Active Filter Metadata Summary */}
         {isFilterActive && (
-          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 bg-emerald-950/30 border border-emerald-800/40 rounded-xl text-xs text-emerald-300">
-            <span className="font-semibold text-emerald-400">Active Criteria:</span>
-            {selectedMemberId !== 'all' && (
-              <span className="px-2 py-0.5 bg-emerald-900/60 rounded text-[11px] font-mono">
-                Member: {memberFilterLabel}
-              </span>
-            )}
-            {selectedSourceType !== 'all' && (
-              <span className="px-2 py-0.5 bg-emerald-900/60 rounded text-[11px]">
-                Type: {sourceFilterLabel}
-              </span>
-            )}
-            {(fromDate || toDate) && (
-              <span className="px-2 py-0.5 bg-emerald-900/60 rounded text-[11px]">
-                Dates: {periodLabel}
-              </span>
-            )}
-            {searchQuery && (
-              <span className="px-2 py-0.5 bg-emerald-900/60 rounded text-[11px]">
-                Keyword: "{searchQuery}"
-              </span>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span className="font-semibold text-emerald-400">Active Criteria:</span>
+              {selectedMemberId !== 'all' && (
+                <span>
+                  Member: <strong className="text-white font-mono">{memberFilterLabel}</strong>
+                </span>
+              )}
+              {selectedSourceType !== 'all' && (
+                <span>
+                  Type: <strong className="text-white">{sourceFilterLabel}</strong>
+                </span>
+              )}
+              {(fromDate || toDate) && (
+                <span>
+                  Dates: <strong className="text-white">{periodLabel}</strong>
+                </span>
+              )}
+              {searchQuery && (
+                <span>
+                  Keyword: <strong className="text-white">"{searchQuery}"</strong>
+                </span>
+              )}
+            </div>
             <button
               onClick={handleResetFilters}
-              className="ml-auto text-[11px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+              className="text-[11px] text-rose-400 hover:text-rose-300 font-medium underline cursor-pointer"
             >
               Clear filters
             </button>

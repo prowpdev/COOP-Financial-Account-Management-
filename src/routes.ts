@@ -36,8 +36,7 @@ const TAB_PATHS: Record<TabKey, string> = {
   accounting: '/accounting',
   reports: '/financial-reports',
   reports_module: '/reports',
-  audit_logs: '/audit-logs',
-  verification: '/verification'
+  audit_logs: '/audit-logs'
 };
 
 const ACCOUNTING_PATHS: Record<AccountingTabKey, string> = {
@@ -116,8 +115,7 @@ const LEGACY_TAB_PATHS: Partial<Record<string, TabKey>> = {
   accounting: 'accounting',
   reports: 'reports',
   reports_module: 'reports_module',
-  audit_logs: 'audit_logs',
-  verification: 'verification'
+  audit_logs: 'audit_logs'
 };
 
 const readLegacyTab = (value: string | null): TabKey | undefined => {

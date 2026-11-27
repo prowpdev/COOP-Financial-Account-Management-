@@ -269,11 +269,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="text-[11px] text-slate-400 mt-0.5">Closed period posting protection & balanced journals</p>
           </button>
           <button
-            onClick={() => onNavigate('verification')}
+            onClick={() => onNavigate('reports_module')}
             className="p-3 bg-slate-800/80 hover:bg-slate-800 text-left rounded-xl border border-slate-700/80 transition cursor-pointer"
           >
-            <div className="text-xs font-semibold text-purple-400">4. 15 Acceptance Tests</div>
-            <p className="text-[11px] text-slate-400 mt-0.5">Verify zero hard-coding compliance live</p>
+            <div className="text-xs font-semibold text-purple-400">4. Reports & Ledger Workbench</div>
+            <p className="text-[11px] text-slate-400 mt-0.5">Subsidiary ledgers, journal vouchers & member audit</p>
           </button>
         </div>
       </div>

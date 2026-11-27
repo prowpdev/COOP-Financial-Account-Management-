@@ -15,11 +15,6 @@ import {
   CreditCard,
   BookOpen,
   RotateCcw,
-  Sparkles,
-  ArrowUpDown,
-  Clock,
-  ShieldCheck,
-  Check,
   X
 } from 'lucide-react';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
@@ -64,27 +59,34 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   initialView,
   onNavigateToView
 }) => {
-  // Accounting Periods state
+  // Accounting Periods & Date Range
   const [periods, setPeriods] = useState<AccountingPeriod[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('all');
   const [isCustomDateRange, setIsCustomDateRange] = useState(false);
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
-  // Primary Universal Filters
+  // Universal Scope Filters
   const [selectedBranch, setSelectedBranch] = useState<string>(
     selectedBranchId || currentUser?.branch_id || 'all'
   );
   const [selectedMemberId, setSelectedMemberId] = useState<string>('all');
   const [membersList, setMembersList] = useState<Member[]>(propMembers);
 
-  // GL Category & Account Filters (for Journal & GL views)
+  // Contextual Filters — Journal Ledgers
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedGlCodes, setSelectedGlCodes] = useState<Set<string>>(new Set());
   const [selectedQuickGl, setSelectedQuickGl] = useState<string>('all');
   const [journalSearchQuery, setJournalSearchQuery] = useState('');
 
-  // Submodule Tab
+  // Contextual Filters — Member Transaction Audit
+  const [memberProductFilter, setMemberProductFilter] = useState<'all' | 'loan' | 'savings' | 'share_capital'>('all');
+  const [memberSearchQuery, setMemberSearchQuery] = useState('');
+
+  // Contextual State — Account Ledger Drilldown
+  const [selectedAccountLedgerId, setSelectedAccountLedgerId] = useState<string>('');
+
+  // Active Report View
   const [activeTab, setActiveTab] = useState<ReportsView>(initialView || 'subsidiary_ledger');
 
   // Loaded Datasets
@@ -104,14 +106,12 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     onNavigateToView?.(view);
   };
 
-  // Sync branches prop
   useEffect(() => {
     if (selectedBranchId !== undefined) {
       setSelectedBranch(selectedBranchId);
     }
   }, [selectedBranchId]);
 
-  // Sync initial GL accounts
   useEffect(() => {
     if (accounts.length > 0 && selectedGlCodes.size === 0) {
       const allCodes = new Set(
@@ -132,20 +132,21 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
 
         let loadedPeriods: AccountingPeriod[] = periodsRes.data || [];
         if (loadedPeriods.length === 0) {
-          loadedPeriods = [
-            { id: 'period_2026_01', name: 'January 2026', start_date: '2026-01-01', end_date: '2026-01-31', status: 'Closed' },
-            { id: 'period_2026_02', name: 'February 2026', start_date: '2026-02-01', end_date: '2026-02-28', status: 'Closed' },
-            { id: 'period_2026_03', name: 'March 2026', start_date: '2026-03-01', end_date: '2026-03-31', status: 'Open' },
-            { id: 'period_2026_04', name: 'April 2026', start_date: '2026-04-01', end_date: '2026-04-30', status: 'Open' },
-            { id: 'period_2026_05', name: 'May 2026', start_date: '2026-05-01', end_date: '2026-05-31', status: 'Open' },
-            { id: 'period_2026_06', name: 'June 2026', start_date: '2026-06-01', end_date: '2026-06-30', status: 'Open' },
-            { id: 'period_2026_07', name: 'July 2026', start_date: '2026-07-01', end_date: '2026-07-31', status: 'Open' },
-            { id: 'period_2026_08', name: 'August 2026', start_date: '2026-08-01', end_date: '2026-08-31', status: 'Open' },
-            { id: 'period_2026_09', name: 'September 2026', start_date: '2026-09-01', end_date: '2026-09-30', status: 'Open' },
-            { id: 'period_2026_10', name: 'October 2026', start_date: '2026-10-01', end_date: '2026-10-31', status: 'Open' },
-            { id: 'period_2026_11', name: 'November 2026', start_date: '2026-11-01', end_date: '2026-11-30', status: 'Open' },
-            { id: 'period_2026_12', name: 'December 2026', start_date: '2026-12-01', end_date: '2026-12-31', status: 'Open' }
-          ];
+          const yr = new Date().getFullYear();
+          loadedPeriods = Array.from({ length: 12 }, (_, idx) => {
+            const monthNum = idx + 1;
+            const mm = String(monthNum).padStart(2, '0');
+            const lastDay = new Date(yr, monthNum, 0).getDate();
+            const monthName = new Date(yr, idx, 1).toLocaleString('en-US', { month: 'long' });
+            return {
+              id: `period_${yr}_${mm}`,
+              name: `${monthName} ${yr}`,
+              start_date: `${yr}-${mm}-01`,
+              end_date: `${yr}-${mm}-${String(lastDay).padStart(2, '0')}`,
+              status: 'Open',
+              fiscal_year: String(yr)
+            };
+          });
         }
         setPeriods(loadedPeriods);
 
@@ -160,36 +161,55 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     fetchInitialData();
   }, []);
 
-  // Selected period object (null if 'all' or custom dates)
+  // Group periods by fiscal year for clean dropdown organization
+  const groupedPeriods = useMemo(() => {
+    const map = new Map<string, AccountingPeriod[]>();
+    periods.forEach(p => {
+      const yr = p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : 'Fiscal Periods');
+      if (!map.has(yr)) map.set(yr, []);
+      map.get(yr)!.push(p);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [periods]);
+
   const activePeriod = useMemo(() => {
     if (!selectedPeriodId || selectedPeriodId === 'all') return null;
     return periods.find(p => p.id === selectedPeriodId) || null;
   }, [periods, selectedPeriodId]);
 
-  // Load Report Data
   const loadReportData = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage('');
     try {
-      const startDate = isCustomDateRange ? (customStartDate || undefined) : (selectedPeriodId === 'all' ? undefined : activePeriod?.start_date);
-      const endDate = isCustomDateRange ? (customEndDate || undefined) : (selectedPeriodId === 'all' ? undefined : activePeriod?.end_date);
+      const startDate = isCustomDateRange
+        ? customStartDate || undefined
+        : selectedPeriodId === 'all'
+          ? undefined
+          : activePeriod?.start_date;
+      const endDate = isCustomDateRange
+        ? customEndDate || undefined
+        : selectedPeriodId === 'all'
+          ? undefined
+          : activePeriod?.end_date;
 
       const [glRes, memRes, jnlRes] = await Promise.all([
         api.getReportJournalEntries({
-          period_id: (isCustomDateRange || selectedPeriodId === 'all') ? undefined : selectedPeriodId,
+          period_id: isCustomDateRange || selectedPeriodId === 'all' ? undefined : selectedPeriodId,
           branch_id: selectedBranch !== 'all' ? selectedBranch : undefined,
           member_id: selectedMemberId !== 'all' ? selectedMemberId : undefined,
           start_date: startDate,
           end_date: endDate
         }),
         api.getReportMemberTransactions({
-          period_id: (isCustomDateRange || selectedPeriodId === 'all') ? undefined : selectedPeriodId,
+          period_id: isCustomDateRange || selectedPeriodId === 'all' ? undefined : selectedPeriodId,
           branch_id: selectedBranch !== 'all' ? selectedBranch : undefined,
           member_id: selectedMemberId !== 'all' ? selectedMemberId : undefined,
           start_date: startDate,
           end_date: endDate
         }),
-        api.getJournals(selectedBranch !== 'all' ? selectedBranch : undefined).catch(() => ({ success: false, data: [] }))
+        api
+          .getJournals(selectedBranch !== 'all' ? selectedBranch : undefined)
+          .catch(() => ({ success: false, data: [] }))
       ]);
 
       if (glRes.success && glRes.data) {
@@ -207,24 +227,27 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [selectedPeriodId, selectedBranch, selectedMemberId, isCustomDateRange, customStartDate, customEndDate, activePeriod]);
+  }, [
+    selectedPeriodId,
+    selectedBranch,
+    selectedMemberId,
+    isCustomDateRange,
+    customStartDate,
+    customEndDate,
+    activePeriod
+  ]);
 
-  // Trigger load on filter changes
   useEffect(() => {
     if (selectedPeriodId || isCustomDateRange) {
       loadReportData();
     }
   }, [selectedPeriodId, selectedBranch, selectedMemberId, isCustomDateRange, loadReportData]);
 
-  // Handle branch change
   const handleBranchChange = (newBranch: string) => {
     setSelectedBranch(newBranch);
-    if (onSelectBranch) {
-      onSelectBranch(newBranch);
-    }
+    onSelectBranch?.(newBranch);
   };
 
-  // Category quick filter handler
   const handleCategorySelect = (category: string) => {
     setSelectedCategory(category);
     if (category === 'all') {
@@ -243,7 +266,6 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     }
   };
 
-  // Specific GL account selector handler
   const handleQuickGlChange = (val: string) => {
     setSelectedQuickGl(val);
     if (!val || val === 'all') {
@@ -258,14 +280,15 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     }
   };
 
-  // Reset all filters to default
   const handleResetFilters = () => {
     setSelectedBranch('all');
-    if (onSelectBranch) onSelectBranch('all');
+    onSelectBranch?.('all');
     setSelectedMemberId('all');
     setSelectedCategory('all');
     setSelectedQuickGl('all');
     setJournalSearchQuery('');
+    setMemberProductFilter('all');
+    setMemberSearchQuery('');
     setIsCustomDateRange(false);
     setCustomStartDate('');
     setCustomEndDate('');
@@ -274,20 +297,24 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     setSelectedPeriodId('all');
   };
 
-  const isFilterActive =
+  const isGlobalFilterActive =
     selectedBranch !== 'all' ||
     selectedMemberId !== 'all' ||
+    selectedPeriodId !== 'all' ||
+    isCustomDateRange;
+
+  const isAnyFilterActive =
+    isGlobalFilterActive ||
     selectedCategory !== 'all' ||
     selectedQuickGl !== 'all' ||
-    selectedPeriodId !== 'all' ||
-    isCustomDateRange ||
-    journalSearchQuery.trim() !== '';
+    journalSearchQuery.trim() !== '' ||
+    memberProductFilter !== 'all' ||
+    memberSearchQuery.trim() !== '';
 
   // Filtered GL Lines
   const filteredGlLines = useMemo(() => {
     let lines = glLines;
 
-    // Filter by selected GL accounts
     if (selectedGlCodes.size > 0 && selectedGlCodes.size < accounts.length) {
       lines = lines.filter(line => {
         const code = String(line.account_code || line.account_id);
@@ -295,28 +322,57 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       });
     }
 
-    // Filter by text search query
     if (journalSearchQuery.trim()) {
-      const q = journalSearchQuery.toLowerCase();
+      const q = journalSearchQuery.toLowerCase().trim();
       lines = lines.filter(l =>
         (l.voucher_number || '').toLowerCase().includes(q) ||
         (l.reference_id || '').toLowerCase().includes(q) ||
         (l.description || '').toLowerCase().includes(q) ||
         (l.account_name || '').toLowerCase().includes(q) ||
         (l.account_code || '').toLowerCase().includes(q) ||
-        (l.member_name || '').toLowerCase().includes(q)
+        (l.member_name || '').toLowerCase().includes(q) ||
+        (l.destination_gl_account || l.contra_gl_account || '').toLowerCase().includes(q)
       );
     }
 
     return lines;
   }, [glLines, selectedGlCodes, accounts.length, journalSearchQuery]);
 
-  // Filtered Member Transactions
+  // Filtered Member Transactions (Properly wired to product filter & search query)
   const filteredMemberTransactions = useMemo(() => {
-    return memberTransactions;
-  }, [memberTransactions]);
+    let rows = memberTransactions;
 
-  // Calculated totals for GL Lines
+    if (memberProductFilter !== 'all') {
+      rows = rows.filter(t => {
+        const pt = String(t.product_type || '').toLowerCase();
+        if (memberProductFilter === 'loan') return pt.includes('loan');
+        if (memberProductFilter === 'savings') return pt.includes('saving') || pt.includes('deposit');
+        if (memberProductFilter === 'share_capital') {
+          return pt.includes('share') || pt.includes('cbu') || pt.includes('capital');
+        }
+        return true;
+      });
+    }
+
+    if (memberSearchQuery.trim()) {
+      const q = memberSearchQuery.toLowerCase().trim();
+      rows = rows.filter(t =>
+        (t.member_no || '').toLowerCase().includes(q) ||
+        (t.member_name || '').toLowerCase().includes(q) ||
+        (t.product_type || '').toLowerCase().includes(q) ||
+        (t.reference_no || '').toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.gl_code || '').toLowerCase().includes(q) ||
+        (t.gl_name || '').toLowerCase().includes(q) ||
+        (t.destination_gl_account || t.contra_gl_account || '').toLowerCase().includes(q) ||
+        (t.branch_name || '').toLowerCase().includes(q)
+      );
+    }
+
+    return rows;
+  }, [memberTransactions, memberProductFilter, memberSearchQuery]);
+
+  // Calculated Totals
   const glTotals = useMemo(() => {
     const totalDebit = filteredGlLines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
     const totalCredit = filteredGlLines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
@@ -328,14 +384,28 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     };
   }, [filteredGlLines]);
 
-  // Calculated totals for Member Transactions
   const memberTotals = useMemo(() => {
     const totalDebit = filteredMemberTransactions.reduce((s, t) => s + (Number(t.debit) || 0), 0);
     const totalCredit = filteredMemberTransactions.reduce((s, t) => s + (Number(t.credit) || 0), 0);
+    const totalPrincipal = filteredMemberTransactions.reduce(
+      (s, t) => s + (Number(t.principal_amount || t.principal_paid || t.principal || 0) || 0),
+      0
+    );
+    const totalInterest = filteredMemberTransactions.reduce(
+      (s, t) => s + (Number(t.interest_amount || t.interest_paid || t.interest || 0) || 0),
+      0
+    );
+    const uniqueMembers = new Set(
+      filteredMemberTransactions.map(t => t.member_id || t.member_no).filter(Boolean)
+    ).size;
+
     return {
       totalDebit,
       totalCredit,
       netBalance: totalCredit - totalDebit,
+      totalPrincipal,
+      totalInterest,
+      uniqueMembers,
       rowCount: filteredMemberTransactions.length
     };
   }, [filteredMemberTransactions]);
@@ -343,7 +413,12 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   const activeTotals = activeTab === 'journal_ledger' ? glTotals : memberTotals;
 
   const formatMoney = (val: number) =>
-    new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(val || 0);
+    new Intl.NumberFormat('en-PH', {
+      style: 'currency',
+      currency: 'PHP',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(val || 0);
 
   const activeBranchName = useMemo(() => {
     if (selectedBranch === 'all') return 'Consolidated (All Branches)';
@@ -356,24 +431,30 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     return m ? `${m.member_no || ''} - ${m.first_name} ${m.last_name}` : undefined;
   }, [selectedMemberId, membersList]);
 
-  // Searchable member options
+  const activePeriodLabel = useMemo(() => {
+    if (isCustomDateRange) {
+      return `${customStartDate || 'Beginning'} to ${customEndDate || 'Present'}`;
+    }
+    if (selectedPeriodId === 'all') return 'All Accounting Periods';
+    return activePeriod ? `${activePeriod.name} (${activePeriod.start_date} to ${activePeriod.end_date})` : 'Selected Period';
+  }, [isCustomDateRange, customStartDate, customEndDate, selectedPeriodId, activePeriod]);
+
   const memberOptions: SearchableOption[] = useMemo(() => {
     return [
-      { value: 'all', label: `All Members (Consolidated - ${membersList.length})`, badge: 'All' },
+      { value: 'all', label: `All Members (${membersList.length})`, badge: 'All' },
       ...membersList.map(m => ({
         value: m.id,
         label: `${m.first_name} ${m.last_name}`,
         code: m.member_no || 'MEM',
-        description: m.address ? `${m.address} · ${m.contact_no || ''}` : (m.contact_no || ''),
+        description: m.address ? `${m.address} · ${m.contact_no || ''}` : m.contact_no || '',
         searchTerms: `${m.member_no || ''} ${m.first_name || ''} ${m.last_name || ''} ${m.contact_no || ''} ${m.tin || ''}`
       }))
     ];
   }, [membersList]);
 
-  // Searchable GL account options
   const glAccountOptions: SearchableOption[] = useMemo(() => {
     return [
-      { value: 'all', label: `All GL Accounts (${accounts.length} Total)`, badge: 'All' },
+      { value: 'all', label: `All GL Accounts (${accounts.length})`, badge: 'All' },
       ...accounts.map(a => {
         const code = String(a.account_code || a.code || a.id);
         return {
@@ -387,567 +468,804 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     ];
   }, [accounts]);
 
-  // Excel Grid Columns for GL Lines
-  const glColumns: ExcelColumn<any>[] = useMemo(() => [
-    {
-      key: 'posting_date',
-      header: 'Posting Date',
-      width: '110px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-mono text-xs text-slate-300">{v}</span>
-    },
-    {
-      key: 'voucher_number',
-      header: 'Voucher #',
-      width: '130px',
-      sortable: true,
-      filterable: true,
-      render: (v) => (
-        <span className="font-mono text-xs font-semibold text-emerald-400">
-          {v}
-        </span>
-      )
-    },
-    {
-      key: 'reference_id',
-      header: 'Reference ID / Ref',
-      width: '150px',
-      sortable: true,
-      filterable: true,
-      render: (v, row) => (
-        <span className="font-mono text-xs font-semibold text-amber-400">
-          {v || row.voucher_number || '-'}
-        </span>
-      )
-    },
-    {
-      key: 'account_code',
-      header: 'GL Code',
-      width: '100px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-mono text-xs text-slate-400">{v}</span>
-    },
-    {
-      key: 'account_name',
-      header: 'Account Title',
-      width: '240px',
-      sortable: true,
-      filterable: true,
-      render: (v, row) => (
-        <div>
-          <span className="font-medium text-xs text-white">{v}</span>
-          <span className="block text-[10px] text-slate-400">{row.account_category}</span>
-        </div>
-      )
-    },
-    {
-      key: 'description',
-      header: 'Memo / Description',
-      width: '280px',
-      sortable: true,
-      filterable: true,
-      render: (v, row) => (
-        <div className="truncate text-xs text-slate-300" title={v}>
-          <span>{v}</span>
-          {row.member_name && (
-            <span className="ml-1 text-[10px] text-emerald-300 font-medium">
-              ({row.member_name})
-            </span>
-          )}
-        </div>
-      )
-    },
-  
-    {
-      key: 'debit',
-      header: 'Debit (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v) => (
-        <span className="font-mono text-xs tabular-nums text-slate-200">
-          {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
-        </span>
-      )
-    },
-    {
-      key: 'credit',
-      header: 'Credit (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v) => (
-        <span className="font-mono text-xs tabular-nums text-slate-200">
-          {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
-        </span>
-      )
-    },
-    {
-      key: 'branch_name',
-      header: 'Branch',
-      width: '140px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="text-xs text-slate-400">{v}</span>
-    }
-  ], []);
-
-  // Excel Grid Columns for Member Transactions
-  const memberColumns: ExcelColumn<any>[] = useMemo(() => [
-    {
-      key: 'date',
-      header: 'Date',
-      width: '110px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-mono text-xs text-slate-300">{v}</span>
-    },
-    {
-      key: 'member_no',
-      header: 'Member #',
-      width: '110px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-mono text-xs text-slate-300">{v}</span>
-    },
-    {
-      key: 'member_name',
-      header: 'Member Full Name',
-      width: '200px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-semibold text-xs text-white">{v}</span>
-    },
-    {
-      key: 'product_type',
-      header: 'Product Category',
-      width: '140px',
-      sortable: true,
-      filterable: true,
-      render: (v) => (
-        <span className="text-xs text-emerald-400 font-medium">
-          {v}
-        </span>
-      )
-    },
-    {
-      key: 'reference_no',
-      header: 'Ref / OR #',
-      width: '130px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="font-mono text-xs font-semibold text-amber-400">{v}</span>
-    },
-    {
-      key: 'description',
-      header: 'Transaction Details',
-      width: '260px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="text-xs text-slate-300 truncate" title={v}>{v}</span>
-    },
-    {
-      key: 'gl_code',
-      header: 'GL Code',
-      width: '100px',
-      sortable: true,
-      filterable: true,
-      render: (v, row) => (
-        <span className="font-mono text-xs text-slate-400" title={row.gl_name}>
-          {v}
-        </span>
-      )
-    },
-    {
-      key: 'destination_gl_account',
-      header: 'Money Destination / Contra GL',
-      width: '230px',
-      sortable: true,
-      filterable: true,
-      render: (v, row) => {
-        const val = v || row.contra_gl_account || (row.destination_gl_code ? `${row.destination_gl_code} - ${row.destination_gl_name}` : '-');
-        return (
-          <div className="truncate font-mono text-xs text-emerald-300 font-medium" title={val}>
-            {val}
+  // Excel Grid Columns — GL Lines
+  const glColumns: ExcelColumn<any>[] = useMemo(
+    () => [
+      {
+        key: 'posting_date',
+        header: 'Posting Date',
+        width: '110px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="font-mono tabular-nums text-xs text-slate-300">{v}</span>
+      },
+      {
+        key: 'voucher_number',
+        header: 'Voucher #',
+        width: '130px',
+        sortable: true,
+        filterable: true,
+        render: v => (
+          <span className="font-mono tabular-nums text-xs font-semibold text-emerald-400">{v}</span>
+        )
+      },
+      {
+        key: 'reference_id',
+        header: 'Reference ID / Ref',
+        width: '150px',
+        sortable: true,
+        filterable: true,
+        render: (v, row) => (
+          <span className="font-mono tabular-nums text-xs font-semibold text-amber-400">
+            {v || row.voucher_number || '-'}
+          </span>
+        )
+      },
+      {
+        key: 'account_code',
+        header: 'GL Code',
+        width: '100px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="font-mono tabular-nums text-xs text-slate-400">{v}</span>
+      },
+      {
+        key: 'account_name',
+        header: 'Account Title',
+        width: '240px',
+        sortable: true,
+        filterable: true,
+        render: (v, row) => (
+          <div>
+            <span className="font-medium text-xs text-white">{v}</span>
+            <span className="block text-[10px] text-slate-400">{row.account_category}</span>
           </div>
-        );
-      }
-    },
-    {
-      key: 'debit',
-      header: 'Debit / Out (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v) => (
-        <span className="font-mono text-xs tabular-nums text-slate-200">
-          {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
-        </span>
-      )
-    },
-    {
-      key: 'credit',
-      header: 'Credit / In (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v) => (
-        <span className="font-mono text-xs tabular-nums text-slate-200">
-          {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
-        </span>
-      )
-    },
-    {
-      key: 'principal_amount',
-      header: 'Principal (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v, row) => {
-        const val = Number(v || row.principal_paid || row.principal || 0);
-        return (
-          <span className="font-mono text-xs tabular-nums text-emerald-400 font-semibold">
-            {val > 0 ? val.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
+        )
+      },
+      {
+        key: 'description',
+        header: 'Memo / Description',
+        width: '280px',
+        sortable: true,
+        filterable: true,
+        render: (v, row) => (
+          <div className="truncate text-xs text-slate-300" title={v}>
+            <span>{v}</span>
+            {row.member_name && (
+              <span className="ml-1 text-[10px] text-emerald-400 font-medium">
+                ({row.member_name})
+              </span>
+            )}
+          </div>
+        )
+      },
+      {
+        key: 'debit',
+        header: 'Debit (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: v => (
+          <span className="font-mono text-xs tabular-nums text-slate-200">
+            {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
           </span>
-        );
-      }
-    },
-    {
-      key: 'interest_amount',
-      header: 'Interest (₱)',
-      width: '130px',
-      align: 'right',
-      type: 'currency',
-      sortable: true,
-      render: (v, row) => {
-        const val = Number(v || row.interest_paid || row.interest || 0);
-        return (
-          <span className="font-mono text-xs tabular-nums text-amber-400 font-semibold">
-            {val > 0 ? val.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
+        )
+      },
+      {
+        key: 'credit',
+        header: 'Credit (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: v => (
+          <span className="font-mono text-xs tabular-nums text-slate-200">
+            {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
           </span>
-        );
+        )
+      },
+      {
+        key: 'branch_name',
+        header: 'Branch',
+        width: '140px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="text-xs text-slate-400">{v}</span>
       }
-    },
-    {
-      key: 'branch_name',
-      header: 'Branch',
-      width: '140px',
-      sortable: true,
-      filterable: true,
-      render: (v) => <span className="text-xs text-slate-400">{v}</span>
-    }
-  ], []);
+    ],
+    []
+  );
 
-  // CSV Export handler
+  // Excel Grid Columns — Member Transactions
+  const memberColumns: ExcelColumn<any>[] = useMemo(
+    () => [
+      {
+        key: 'date',
+        header: 'Date',
+        width: '110px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="font-mono tabular-nums text-xs text-slate-300">{v}</span>
+      },
+      {
+        key: 'member_no',
+        header: 'Member #',
+        width: '110px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="font-mono tabular-nums text-xs text-slate-300">{v}</span>
+      },
+      {
+        key: 'member_name',
+        header: 'Member Full Name',
+        width: '200px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="font-semibold text-xs text-white">{v}</span>
+      },
+      {
+        key: 'product_type',
+        header: 'Product Category',
+        width: '140px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="text-xs text-emerald-400 font-medium">{v}</span>
+      },
+      {
+        key: 'reference_no',
+        header: 'Ref / OR #',
+        width: '130px',
+        sortable: true,
+        filterable: true,
+        render: v => (
+          <span className="font-mono tabular-nums text-xs font-semibold text-amber-400">{v}</span>
+        )
+      },
+      {
+        key: 'description',
+        header: 'Transaction Details',
+        width: '260px',
+        sortable: true,
+        filterable: true,
+        render: v => (
+          <span className="text-xs text-slate-300 truncate block" title={v}>
+            {v}
+          </span>
+        )
+      },
+      {
+        key: 'gl_code',
+        header: 'GL Code',
+        width: '100px',
+        sortable: true,
+        filterable: true,
+        render: (v, row) => (
+          <span className="font-mono tabular-nums text-xs text-slate-400" title={row.gl_name}>
+            {v}
+          </span>
+        )
+      },
+      {
+        key: 'destination_gl_account',
+        header: 'Money Destination / Contra GL',
+        width: '230px',
+        sortable: true,
+        filterable: true,
+        render: (v, row) => {
+          const val =
+            v ||
+            row.contra_gl_account ||
+            (row.destination_gl_code ? `${row.destination_gl_code} - ${row.destination_gl_name}` : '-');
+          return (
+            <div className="truncate font-mono text-xs text-emerald-400 font-medium" title={val}>
+              {val}
+            </div>
+          );
+        }
+      },
+      {
+        key: 'debit',
+        header: 'Debit / Out (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: v => (
+          <span className="font-mono text-xs tabular-nums text-slate-200">
+            {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
+          </span>
+        )
+      },
+      {
+        key: 'credit',
+        header: 'Credit / In (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: v => (
+          <span className="font-mono text-xs tabular-nums text-slate-200">
+            {Number(v) > 0 ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
+          </span>
+        )
+      },
+      {
+        key: 'principal_amount',
+        header: 'Principal (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: (v, row) => {
+          const val = Number(v || row.principal_paid || row.principal || 0);
+          return (
+            <span className="font-mono text-xs tabular-nums text-emerald-400 font-semibold">
+              {val > 0 ? val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
+            </span>
+          );
+        }
+      },
+      {
+        key: 'interest_amount',
+        header: 'Interest (₱)',
+        width: '130px',
+        align: 'right',
+        type: 'currency',
+        sortable: true,
+        render: (v, row) => {
+          const val = Number(v || row.interest_paid || row.interest || 0);
+          return (
+            <span className="font-mono text-xs tabular-nums text-amber-400 font-semibold">
+              {val > 0 ? val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
+            </span>
+          );
+        }
+      },
+      {
+        key: 'branch_name',
+        header: 'Branch',
+        width: '140px',
+        sortable: true,
+        filterable: true,
+        render: v => <span className="text-xs text-slate-400">{v}</span>
+      }
+    ],
+    []
+  );
+
+  // CSV Export handler (for Journal Ledgers & Member Transaction Audit)
   const handleExportCSV = () => {
-    let csvContent = 'data:text/csv;charset=utf-8,';
-    const periodLabel = selectedPeriodId === 'all'
-      ? 'All Accounting Periods (Complete History)'
-      : isCustomDateRange
-      ? `Custom Date Range (${customStartDate || 'Beginning'} to ${customEndDate || 'Present'})`
-      : activePeriod
-      ? `${activePeriod.name} (${activePeriod.start_date} to ${activePeriod.end_date})`
-      : 'All Dates';
+    const csvRows: string[] = [];
 
     if (activeTab === 'journal_ledger') {
-      csvContent += `"General Ledger Journal Postings Audit - ${activeBranchName}"\r\n`;
-      csvContent += `"Accounting Period:","${periodLabel}"\r\n`;
-      csvContent += `"GL Scope:","${selectedGlCodes.size} of ${accounts.length} GL Accounts Selected"\r\n`;
-      if (selectedMemberName) csvContent += `"Member Filter:","${selectedMemberName}"\r\n`;
-      csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
-
-      csvContent += `"Posting Date","Voucher Number","GL Code","Account Name","Category","Memo / Description","Member Name","Money Destination / Contra GL","Debit (PHP)","Credit (PHP)","Branch"\r\n`;
+      csvRows.push(`"General Ledger Journal Postings Audit - ${activeBranchName}"`);
+      csvRows.push(`"Accounting Period:","${activePeriodLabel}"`);
+      csvRows.push(`"GL Scope:","${selectedGlCodes.size} of ${accounts.length} GL Accounts Selected"`);
+      if (selectedMemberName) csvRows.push(`"Member Filter:","${selectedMemberName}"`);
+      csvRows.push(`"Generated:","${new Date().toLocaleString()}"`);
+      csvRows.push('');
+      csvRows.push(
+        '"Posting Date","Voucher Number","Reference ID","GL Code","Account Name","Category","Memo / Description","Member Name","Money Destination / Contra GL","Debit (PHP)","Credit (PHP)","Branch"'
+      );
 
       filteredGlLines.forEach(l => {
         const desc = (l.description || '').replace(/"/g, '""');
         const mem = (l.member_name || '').replace(/"/g, '""');
         const acc = (l.account_name || '').replace(/"/g, '""');
-        const dest = (l.destination_gl_account || l.contra_gl_account || (l.destination_gl_code ? `${l.destination_gl_code} - ${l.destination_gl_name}` : '') || '').replace(/"/g, '""');
-        csvContent += `"${l.posting_date}","${l.voucher_number}","${l.account_code}","${acc}","${l.account_category}","${desc}","${mem}","${dest}",${l.debit || 0},${l.credit || 0},"${l.branch_name}"\r\n`;
+        const dest = (
+          l.destination_gl_account ||
+          l.contra_gl_account ||
+          (l.destination_gl_code ? `${l.destination_gl_code} - ${l.destination_gl_name}` : '') ||
+          ''
+        ).replace(/"/g, '""');
+        csvRows.push(
+          `"${l.posting_date}","${l.voucher_number}","${l.reference_id || l.voucher_number || ''}","${l.account_code}","${acc}","${l.account_category || ''}","${desc}","${mem}","${dest}",${Number(l.debit || 0).toFixed(2)},${Number(l.credit || 0).toFixed(2)},"${l.branch_name || ''}"`
+        );
       });
 
-      csvContent += `"TOTALS","","","","","","","",${glTotals.totalDebit},${glTotals.totalCredit},""\r\n`;
+      csvRows.push(
+        `"TOTALS","","","","","","","","",${glTotals.totalDebit.toFixed(2)},${glTotals.totalCredit.toFixed(2)},""`
+      );
     } else {
-      csvContent += `"Member Subsidiary Ledger Transaction Report - ${activeBranchName}"\r\n`;
-      csvContent += `"Accounting Period:","${periodLabel}"\r\n`;
-      if (selectedMemberName) csvContent += `"Member Filter:","${selectedMemberName}"\r\n`;
-      csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
-
-      csvContent += `"Date","Member Number","Member Name","Product Type","Reference #","Description","GL Code","Money Destination / Contra GL","Debit / Out (PHP)","Credit / In (PHP)","Branch"\r\n`;
+      csvRows.push(`"Member Subsidiary Ledger Transaction Audit - ${activeBranchName}"`);
+      csvRows.push(`"Accounting Period:","${activePeriodLabel}"`);
+      if (selectedMemberName) csvRows.push(`"Member Filter:","${selectedMemberName}"`);
+      if (memberProductFilter !== 'all') csvRows.push(`"Product Filter:","${memberProductFilter}"`);
+      csvRows.push(`"Generated:","${new Date().toLocaleString()}"`);
+      csvRows.push('');
+      csvRows.push(
+        '"Date","Member Number","Member Name","Product Type","Reference #","Description","GL Code","Money Destination / Contra GL","Debit / Out (PHP)","Credit / In (PHP)","Principal (PHP)","Interest (PHP)","Branch"'
+      );
 
       filteredMemberTransactions.forEach(t => {
         const mem = (t.member_name || '').replace(/"/g, '""');
         const desc = (t.description || '').replace(/"/g, '""');
-        const dest = (t.destination_gl_account || t.contra_gl_account || (t.destination_gl_code ? `${t.destination_gl_code} - ${t.destination_gl_name}` : '') || '').replace(/"/g, '""');
-        csvContent += `"${t.date}","${t.member_no}","${mem}","${t.product_type}","${t.reference_no}","${desc}","${t.gl_code}","${dest}",${t.debit || 0},${t.credit || 0},"${t.branch_name}"\r\n`;
+        const dest = (
+          t.destination_gl_account ||
+          t.contra_gl_account ||
+          (t.destination_gl_code ? `${t.destination_gl_code} - ${t.destination_gl_name}` : '') ||
+          ''
+        ).replace(/"/g, '""');
+        const principal = Number(t.principal_amount || t.principal_paid || t.principal || 0);
+        const interest = Number(t.interest_amount || t.interest_paid || t.interest || 0);
+        csvRows.push(
+          `"${t.date}","${t.member_no}","${mem}","${t.product_type}","${t.reference_no}","${desc}","${t.gl_code || ''}","${dest}",${Number(t.debit || 0).toFixed(2)},${Number(t.credit || 0).toFixed(2)},${principal.toFixed(2)},${interest.toFixed(2)},"${t.branch_name || ''}"`
+        );
       });
 
-      csvContent += `"TOTALS","","","","","","","",${memberTotals.totalDebit},${memberTotals.totalCredit},""\r\n`;
+      csvRows.push(
+        `"TOTALS","","","","","","","",${memberTotals.totalDebit.toFixed(2)},${memberTotals.totalCredit.toFixed(2)},${memberTotals.totalPrincipal.toFixed(2)},${memberTotals.totalInterest.toFixed(2)},""`
+      );
     }
 
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    const fileName = `coopflex_${activeTab}_${activePeriod?.id || 'export'}_${Date.now()}.csv`;
-    link.setAttribute('download', fileName);
+    link.href = url;
+    link.download = `coopflex_${activeTab}_${activePeriod?.id || 'export'}_${Date.now()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
+  const reportGroups: Array<{
+    groupTitle: string;
+    items: Array<{
+      id: ReportsView;
+      title: string;
+      description: string;
+      metricText?: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }>;
+  }> = [
+    {
+      groupTitle: 'Member & Subsidiary Ledgers',
+      items: [
+        {
+          id: 'subsidiary_ledger',
+          title: 'Subsidiary Ledgers (SL)',
+          description: 'Loans, Savings & Share Capital balances and movements',
+          icon: CreditCard
+        },
+        {
+          id: 'member_ledger',
+          title: 'Member Transaction Audit',
+          description: 'Chronological receipts, cashflows & destination GLs',
+          metricText: `${filteredMemberTransactions.length} rows`,
+          icon: Users
+        }
+      ]
+    },
+    {
+      groupTitle: 'General Ledger & Accounting Books',
+      items: [
+        {
+          id: 'journal_ledger',
+          title: 'Journal Ledgers (JV & Postings)',
+          description: 'Double-entry voucher lines with Dr/Cr equilibrium check',
+          metricText: `${filteredGlLines.length} lines`,
+          icon: Layers
+        },
+        {
+          id: 'account_ledger',
+          title: 'Account Ledger Drilldown',
+          description: 'Running T-account statement for any individual GL',
+          icon: BookOpen
+        }
+      ]
+    }
+  ];
+
+  const supportsHeaderPrintExport = activeTab === 'journal_ledger' || activeTab === 'member_ledger';
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* ========================================================
-          1. CLEAN MODULE HEADER (Title, Subtitle & Action Buttons)
+          1. WORKBENCH HEADER & PRIMARY ACTIONS
           ======================================================== */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start space-x-3.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0 mt-0.5">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h1 className="text-lg font-bold text-white tracking-tight">
-                  Reports & General Ledgers
-                </h1>
-                <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-mono font-medium border border-slate-700">
-                  CDA Philippine Standards
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Official cooperative subsidiary ledgers, double-entry journal vouchers, and audit workbench with synchronized filtering.
-              </p>
-            </div>
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start space-x-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-emerald-400 shrink-0">
+            <FileSpreadsheet className="w-5 h-5" />
           </div>
-
-          {/* Header Action Buttons (Single Row, Unwrapped) */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              onClick={handleExportCSV}
-              disabled={isLoading}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
-              title="Download RFC-4180 CSV export"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Export CSV</span>
-            </button>
-
-            <button
-              onClick={() => setIsPrintModalOpen(true)}
-              disabled={isLoading}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
-              title="Open audit-ready printable document preview"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print / PDF</span>
-            </button>
-
-            <button
-              onClick={loadReportData}
-              disabled={isLoading}
-              className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition cursor-pointer disabled:opacity-50"
-              title="Refresh ledger data"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
-            </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <h1 className="text-lg font-bold text-white tracking-tight">
+                Reports & Ledger Workbench
+              </h1>
+              <span className="text-xs text-slate-400 font-medium">
+                · CDA Accounting Standards
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5 truncate">
+              Unified subsidiary ledgers, double-entry journal vouchers, GL statements, and member audit trails.
+            </p>
           </div>
         </div>
 
-        {/* ========================================================
-            2. UNIFIED UNIVERSAL FILTER BAR (Zero Duplicate Fields)
-            ======================================================== */}
-        <div className="mt-4 pt-4 border-t border-slate-800/80">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* Branch Scope Selector */}
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center space-x-1">
-                <Building2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Branch Scope</span>
-              </label>
-              <select
-                value={selectedBranch}
-                onChange={(e) => handleBranchChange(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+        {/* Single Source of Truth Header Controls */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {supportsHeaderPrintExport && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                disabled={isLoading}
+                className="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+                title="Download RFC-4180 CSV audit export"
               >
-                <option value="all">Consolidated (All Branches)</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.code})
-                  </option>
-                ))}
-              </select>
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Export CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsPrintModalOpen(true)}
+                disabled={isLoading}
+                className="flex items-center space-x-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+                title="Open audit-ready printable document preview"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print / PDF</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={loadReportData}
+            disabled={isLoading}
+            className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+            title="Refresh ledger data"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : 'text-slate-300'}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ========================================================
+          2. ORGANIZED REPORT DIRECTORY (2 LOGICAL GROUPS)
+          ======================================================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        {reportGroups.map(group => (
+          <div
+            key={group.groupTitle}
+            className="bg-slate-900 border border-slate-800 rounded-2xl p-3"
+          >
+            <div className="px-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {group.groupTitle}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {group.items.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateToView(item.id)}
+                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-start space-x-3 ${
+                      isActive
+                        ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
+                        : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-700 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                        isActive
+                          ? 'bg-emerald-700/80 text-white'
+                          : 'bg-slate-800 text-emerald-400 border border-slate-700'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-xs font-bold truncate ${
+                            isActive ? 'text-white' : 'text-slate-100'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                        {item.metricText && (
+                          <span
+                            className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                              isActive ? 'text-emerald-100 font-semibold' : 'text-slate-400'
+                            }`}
+                          >
+                            {item.metricText}
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className={`text-[11px] mt-0.5 line-clamp-1 ${
+                          isActive ? 'text-emerald-100/90' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* ========================================================
+          3. UNIFIED GLOBAL + CONTEXTUAL FILTER WORKBENCH
+          ======================================================== */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        {/* Row 1: Universal Scope Controls (Shared Across All 4 Reports) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Branch Scope */}
+          <div>
+            <label className="text-xs font-medium text-slate-300 mb-1 flex items-center space-x-1.5">
+              <Building2 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Branch Scope</span>
+            </label>
+            <select
+              value={selectedBranch}
+              onChange={e => handleBranchChange(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+            >
+              <option value="all">Consolidated (All Branches)</option>
+              {branches.map(b => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Accounting Period / Custom Dates */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-medium text-slate-300 flex items-center space-x-1.5">
+                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{isCustomDateRange ? 'Custom Date Range' : 'Accounting Period'}</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setIsCustomDateRange(!isCustomDateRange)}
+                className="text-[11px] text-emerald-400 hover:text-emerald-300 underline cursor-pointer font-medium"
+              >
+                {isCustomDateRange ? 'Switch to Periods' : 'Custom Dates'}
+              </button>
             </div>
 
-            {/* Accounting Period Selector */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-slate-300 flex items-center space-x-1">
-                  <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Accounting Period</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setIsCustomDateRange(!isCustomDateRange)}
-                  className="text-[10px] text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
-                >
-                  {isCustomDateRange ? 'Use Periods' : 'Custom Dates'}
-                </button>
-              </div>
-
-              {!isCustomDateRange ? (
-                <select
-                  value={selectedPeriodId}
-                  onChange={(e) => setSelectedPeriodId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
-                >
-                  <option value="all">All Accounting Periods (Complete History / All Dates)</option>
-                  <optgroup label="2026 Fiscal Periods">
-                    {periods.map((period) => (
+            {!isCustomDateRange ? (
+              <select
+                value={selectedPeriodId}
+                onChange={e => setSelectedPeriodId(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+              >
+                <option value="all">All Accounting Periods (Complete History)</option>
+                {groupedPeriods.map(([year, yrPeriods]) => (
+                  <optgroup key={year} label={`${year} Fiscal Periods`}>
+                    {yrPeriods.map(period => (
                       <option key={period.id} value={period.id}>
-                        {period.name} ({period.start_date} → {period.end_date}) [{period.status}]
+                        {period.name} ({period.start_date} → {period.end_date}) · {period.status}
                       </option>
                     ))}
                   </optgroup>
-                </select>
-              ) : (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="date"
-                    value={customStartDate}
-                    onChange={(e) => setCustomStartDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-1.5 text-xs text-white"
-                    title="Start Date"
-                  />
-                  <input
-                    type="date"
-                    value={customEndDate}
-                    onChange={(e) => setCustomEndDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-1.5 text-xs text-white"
-                    title="End Date"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Single Authoritative Member Filter */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-slate-300 flex items-center space-x-1">
-                  <Users className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Member Filter</span>
-                </label>
-                {selectedMemberId !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMemberId('all')}
-                    className="text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer flex items-center space-x-0.5"
-                  >
-                    <X className="w-3 h-3" />
-                    <span>Clear</span>
-                  </button>
-                )}
+                ))}
+              </select>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={e => setCustomStartDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  title="Start Date"
+                />
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={e => setCustomEndDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  title="End Date"
+                />
               </div>
-              <SearchableSelect
-                options={memberOptions}
-                value={selectedMemberId}
-                onChange={setSelectedMemberId}
-                placeholder="All Members (Consolidated)..."
-                searchPlaceholder="Search member name, ID, or contact..."
-                alwaysShowSearch={true}
-                icon={<Users className="w-3.5 h-3.5 text-emerald-400" />}
-                buttonClassName="py-2 text-xs bg-slate-950"
-              />
-            </div>
-
-            {/* GL Account Selector (Contextual for Journal & GL Drilldown) */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-slate-300 flex items-center space-x-1">
-                  <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>GL Account Filter</span>
-                </label>
-                {selectedGlCodes.size !== accounts.length && (
-                  <button
-                    type="button"
-                    onClick={() => handleCategorySelect('all')}
-                    className="text-[10px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                  >
-                    All Accounts
-                  </button>
-                )}
-              </div>
-              <SearchableSelect
-                options={glAccountOptions}
-                value={selectedQuickGl}
-                onChange={handleQuickGlChange}
-                placeholder="All GL Accounts..."
-                searchPlaceholder="Filter accounts by code or name..."
-                showGLTypeBadge={true}
-                alwaysShowSearch={true}
-                icon={<Layers className="w-3.5 h-3.5 text-emerald-400" />}
-                buttonClassName="py-2 text-xs bg-slate-950"
-              />
-            </div>
-          </div>
-
-          {/* Active Filter Metadata Summary Strip */}
-          <div className="mt-3 pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-              <span>
-                Scope: <strong className="text-white font-medium">{activeBranchName}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>
-                Period:{' '}
-                <strong className="text-white font-medium">
-                  {selectedPeriodId === 'all'
-                    ? 'All Accounting Periods (Complete History)'
-                    : isCustomDateRange
-                    ? `${customStartDate || 'Beginning'} → ${customEndDate || 'Present'}`
-                    : activePeriod
-                    ? `${activePeriod.name} (${activePeriod.start_date} → ${activePeriod.end_date})`
-                    : 'All Periods'}
-                </strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>
-                Member:{' '}
-                <strong className="text-white font-medium">
-                  {selectedMemberName || 'All Members'}
-                </strong>
-              </span>
-              {selectedGlCodes.size !== accounts.length && (
-                <>
-                  <span aria-hidden="true" className="text-slate-600">·</span>
-                  <span>
-                    GL Filter:{' '}
-                    <strong className="text-emerald-400 font-medium">
-                      {selectedGlCodes.size} of {accounts.length} Accounts
-                    </strong>
-                  </span>
-                </>
-              )}
-            </div>
-
-            {isFilterActive && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="flex items-center space-x-1 text-[11px] text-slate-400 hover:text-rose-400 transition cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset All Filters</span>
-              </button>
             )}
           </div>
+
+          {/* Member Filter */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-medium text-slate-300 flex items-center space-x-1.5">
+                <Users className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Member Scope</span>
+              </label>
+              {selectedMemberId !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMemberId('all')}
+                  className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer flex items-center space-x-0.5"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+            <SearchableSelect
+              options={memberOptions}
+              value={selectedMemberId}
+              onChange={setSelectedMemberId}
+              placeholder="All Members (Consolidated)..."
+              searchPlaceholder="Search member name, ID, or contact..."
+              alwaysShowSearch={true}
+              icon={<Users className="w-3.5 h-3.5 text-emerald-400" />}
+              buttonClassName="py-2 text-xs bg-slate-950"
+            />
+          </div>
+        </div>
+
+        {/* Row 2 (Contextual): Journal Ledgers Filters */}
+        {activeTab === 'journal_ledger' && (
+          <div className="pt-3 border-t border-slate-800/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            {/* Account Class Segmented Buttons */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-slate-400 font-medium mr-1 flex items-center space-x-1">
+                <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Account Class:</span>
+              </span>
+              {[
+                { key: 'all', label: 'All Classes' },
+                { key: 'Asset', label: 'Assets' },
+                { key: 'Liability', label: 'Liabilities' },
+                { key: 'Equity', label: 'Equity' },
+                { key: 'Revenue', label: 'Revenue' },
+                { key: 'Expense', label: 'Expenses' }
+              ].map(cat => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => handleCategorySelect(cat.key)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    selectedCategory === cat.key
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Specific GL Account + Quick Text Search */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="w-full sm:w-64">
+                <SearchableSelect
+                  options={glAccountOptions}
+                  value={selectedQuickGl}
+                  onChange={handleQuickGlChange}
+                  placeholder="All GL Accounts..."
+                  searchPlaceholder="Filter GL by code or title..."
+                  showGLTypeBadge={true}
+                  alwaysShowSearch={true}
+                  icon={<Layers className="w-3.5 h-3.5 text-emerald-400" />}
+                  buttonClassName="py-1.5 text-xs bg-slate-950"
+                />
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search voucher, ref, memo, GL..."
+                  value={journalSearchQuery}
+                  onChange={e => setJournalSearchQuery(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {journalSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setJournalSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Row 2 (Contextual): Member Transaction Audit Filters */}
+        {activeTab === 'member_ledger' && (
+          <div className="pt-3 border-t border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-slate-400 font-medium mr-1 flex items-center space-x-1">
+                <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Product Type:</span>
+              </span>
+              {[
+                { key: 'all' as const, label: 'All Products' },
+                { key: 'loan' as const, label: 'Loans' },
+                { key: 'savings' as const, label: 'Savings' },
+                { key: 'share_capital' as const, label: 'Share Capital (CBU)' }
+              ].map(pt => (
+                <button
+                  key={pt.key}
+                  type="button"
+                  onClick={() => setMemberProductFilter(pt.key)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    memberProductFilter === pt.key
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  {pt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full lg:w-80">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search OR #, member, particulars, GL..."
+                value={memberSearchQuery}
+                onChange={e => setMemberSearchQuery(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              {memberSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setMemberSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Active Scope Metadata Strip (Clean Unboxed Text with · Separators) */}
+        <div className="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+            <span>
+              Scope: <strong className="text-white font-medium">{activeBranchName}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Period: <strong className="text-white font-medium">{activePeriodLabel}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Member: <strong className="text-white font-medium">{selectedMemberName || 'All Members'}</strong>
+            </span>
+            {activeTab === 'journal_ledger' && selectedGlCodes.size !== accounts.length && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  GL Scope:{' '}
+                  <strong className="text-emerald-400 font-medium tabular-nums">
+                    {selectedGlCodes.size} of {accounts.length} accounts
+                  </strong>
+                </span>
+              </>
+            )}
+          </div>
+
+          {isAnyFilterActive && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="flex items-center space-x-1 text-[11px] font-medium text-slate-300 hover:text-rose-400 transition cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset Filters</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -960,106 +1278,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       )}
 
       {/* ========================================================
-          3. SUBMODULE TABS (Clean Segmented Buttons)
-          ======================================================== */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-2">
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl">
-          <button
-            onClick={() => navigateToView('subsidiary_ledger')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-              activeTab === 'subsidiary_ledger'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>Subsidiary Ledgers (SL)</span>
-          </button>
-
-          <button
-            onClick={() => navigateToView('journal_ledger')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-              activeTab === 'journal_ledger'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Journal Ledgers (JV & Postings)</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-950/70 font-mono text-slate-300">
-              {filteredGlLines.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => navigateToView('account_ledger')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-              activeTab === 'account_ledger'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Account Ledger Drilldown</span>
-          </button>
-
-          <button
-            onClick={() => navigateToView('member_ledger')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-              activeTab === 'member_ledger'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Member Transaction Audit</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-950/70 font-mono text-slate-300">
-              {filteredMemberTransactions.length}
-            </span>
-          </button>
-        </div>
-
-        {/* Tab Status / Audit Indicator */}
-        <div className="hidden lg:flex items-center space-x-2 text-xs">
-          {activeTab === 'journal_ledger' ? (
-            <div className="flex items-center space-x-1.5 text-slate-300">
-              <span className="text-slate-500">Equilibrium:</span>
-              <span className="font-mono font-medium text-emerald-400">
-                Dr {formatMoney(glTotals.totalDebit)} = Cr {formatMoney(glTotals.totalCredit)}
-              </span>
-              {Math.abs(glTotals.totalDebit - glTotals.totalCredit) < 0.01 ? (
-                <span className="text-[10px] text-emerald-400 flex items-center font-medium ml-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-0.5 inline" /> Balanced
-                </span>
-              ) : (
-                <span className="text-[10px] text-rose-400 font-bold ml-1">
-                  Variance: ₱{(glTotals.totalDebit - glTotals.totalCredit).toFixed(2)}
-                </span>
-              )}
-            </div>
-          ) : activeTab === 'member_ledger' ? (
-            <div className="flex items-center space-x-2 text-slate-300">
-              <span className="text-slate-500">Active Members in Period:</span>
-              <span className="font-mono font-medium text-emerald-400">
-                {new Set(filteredMemberTransactions.map(t => t.member_id)).size} Members
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center space-x-2 text-slate-300">
-              <span className="text-slate-500">Ledger Standard:</span>
-              <span className="font-mono font-medium text-emerald-400">
-                CDA Philippine Cooperative Accounting Framework
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ========================================================
-          4. SUBMODULE VIEW RENDERERS
+          4. ACTIVE REPORT WORKSPACE
           ======================================================== */}
 
-      {/* SUBMODULE 1: SUBSIDIARY LEDGER */}
+      {/* VIEW 1: SUBSIDIARY LEDGERS */}
       {activeTab === 'subsidiary_ledger' && (
         <SubsidiaryLedgerReport
           hideHeader={true}
@@ -1069,65 +1291,76 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           currentUser={currentUser}
           coopProfile={coopProfile}
           periodId={!isCustomDateRange ? selectedPeriodId : undefined}
-          startDate={isCustomDateRange ? customStartDate : (selectedPeriodId === 'all' ? undefined : activePeriod?.start_date)}
-          endDate={isCustomDateRange ? customEndDate : (selectedPeriodId === 'all' ? undefined : activePeriod?.end_date)}
-          periodName={selectedPeriodId === 'all' ? 'All Accounting Periods' : (activePeriod?.name || 'Selected Period')}
+          startDate={
+            isCustomDateRange
+              ? customStartDate
+              : selectedPeriodId === 'all'
+                ? undefined
+                : activePeriod?.start_date
+          }
+          endDate={
+            isCustomDateRange
+              ? customEndDate
+              : selectedPeriodId === 'all'
+                ? undefined
+                : activePeriod?.end_date
+          }
+          periodName={activePeriodLabel}
           selectedMemberId={selectedMemberId}
           onSelectMember={setSelectedMemberId}
         />
       )}
 
-      {/* SUBMODULE 2: JOURNAL LEDGERS (JV & GENERAL JOURNAL) */}
+      {/* VIEW 2: JOURNAL LEDGERS (JV & GENERAL JOURNAL) */}
       {activeTab === 'journal_ledger' && (
         <div className="space-y-4">
-          {/* Quick Category Filter Bar & Journal Search (Replaces Duplicate Checkbox Drawer) */}
-          <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 text-xs">
-              <span className="text-slate-400 text-[11px] font-medium mr-1.5 flex items-center space-x-1">
-                <Filter className="w-3 h-3 text-emerald-400" />
-                <span>Account Class:</span>
+          {/* At-a-Glance Summary Metrics Above Data Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Voucher Lines
               </span>
-              {[
-                { key: 'all', label: 'All Accounts' },
-                { key: 'Asset', label: 'Assets' },
-                { key: 'Liability', label: 'Liabilities' },
-                { key: 'Equity', label: 'Equity' },
-                { key: 'Revenue', label: 'Revenue' },
-                { key: 'Expense', label: 'Expenses' }
-              ].map(cat => (
-                <button
-                  key={cat.key}
-                  type="button"
-                  onClick={() => handleCategorySelect(cat.key)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
-                    selectedCategory === cat.key
-                      ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                      : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
+              <span className="text-lg font-bold font-mono tabular-nums text-white mt-1 block">
+                {glTotals.rowCount.toLocaleString()}
+              </span>
             </div>
 
-            {/* Quick Journal Memo/Voucher Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-              <input
-                type="text"
-                placeholder="Search memo, voucher #, or ref..."
-                value={journalSearchQuery}
-                onChange={(e) => setJournalSearchQuery(e.target.value)}
-                className="bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 w-full sm:w-64"
-              />
-              {journalSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setJournalSearchQuery('')}
-                  className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Total Debits (Dr)
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-1 block">
+                {formatMoney(glTotals.totalDebit)}
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Total Credits (Cr)
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-blue-400 mt-1 block">
+                {formatMoney(glTotals.totalCredit)}
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Equilibrium Check
+              </span>
+              {Math.abs(glTotals.netBalance) < 0.01 ? (
+                <div className="flex items-center space-x-1.5 mt-1 text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="text-base font-bold font-mono tabular-nums">
+                    Balanced · ₱0.00
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center space-x-1.5 mt-1 text-rose-400">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span className="text-base font-bold font-mono tabular-nums">
+                    Variance · {formatMoney(glTotals.netBalance)}
+                  </span>
+                </div>
               )}
             </div>
           </div>
@@ -1137,8 +1370,8 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
             <ExcelGridTable
               data={filteredGlLines}
               columns={glColumns}
-              title={`Journal Ledgers & Postings · ${selectedPeriodId === 'all' ? 'All Accounting Periods' : activePeriod?.name || 'Current Period'}`}
-              subtitle={`Showing ${filteredGlLines.length} double-entry voucher lines filtered by ${activeBranchName}.`}
+              title={`Journal Ledgers & Postings · ${activePeriodLabel}`}
+              subtitle={`Showing ${filteredGlLines.length} double-entry voucher lines for ${activeBranchName}.`}
               exportFileName={`journal_ledgers_${selectedPeriodId === 'all' ? 'all' : activePeriod?.id || 'export'}`}
               defaultSortKey="posting_date"
               defaultSortDir="asc"
@@ -1146,54 +1379,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
               emptyMessage="No journal voucher postings found matching the selected accounting period and filters."
             />
           </div>
-
-          {/* Financial Equilibrium Summary Strip */}
-          <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-6">
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Total Lines</span>
-                <span className="font-mono font-bold text-white text-sm">{glTotals.rowCount}</span>
-              </div>
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Total Debits (Dr)</span>
-                <span className="font-mono font-bold text-emerald-400 text-sm">{formatMoney(glTotals.totalDebit)}</span>
-              </div>
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Total Credits (Cr)</span>
-                <span className="font-mono font-bold text-blue-400 text-sm">{formatMoney(glTotals.totalCredit)}</span>
-              </div>
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Equilibrium Variance</span>
-                <span className={`font-mono font-bold text-sm ${Math.abs(glTotals.netBalance) < 0.01 ? 'text-slate-300' : 'text-rose-400'}`}>
-                  {formatMoney(glTotals.netBalance)}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={handleExportCSV}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Export CSV</span>
-              </button>
-              <button
-                onClick={() => setIsPrintModalOpen(true)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Document</span>
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
-      {/* SUBMODULE 3: ACCOUNT LEDGER DRILLDOWN */}
+      {/* VIEW 3: ACCOUNT LEDGER DRILLDOWN */}
       {activeTab === 'account_ledger' && (
         <AccountLedgerReport
           accounts={accounts}
@@ -1203,69 +1392,92 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           members={membersList}
           selectedMemberId={selectedMemberId}
           onSelectMember={setSelectedMemberId}
-          startDate={isCustomDateRange ? customStartDate : (selectedPeriodId === 'all' ? undefined : activePeriod?.start_date)}
-          endDate={isCustomDateRange ? customEndDate : (selectedPeriodId === 'all' ? undefined : activePeriod?.end_date)}
-          selectedAccountId={selectedQuickGl !== 'all' ? selectedQuickGl : undefined}
-          onSelectAccount={(accId) => {
-            setSelectedQuickGl(accId);
-            setSelectedGlCodes(new Set([accId]));
-          }}
+          startDate={
+            isCustomDateRange
+              ? customStartDate
+              : selectedPeriodId === 'all'
+                ? undefined
+                : activePeriod?.start_date
+          }
+          endDate={
+            isCustomDateRange
+              ? customEndDate
+              : selectedPeriodId === 'all'
+                ? undefined
+                : activePeriod?.end_date
+          }
+          selectedAccountId={selectedAccountLedgerId || undefined}
+          onSelectAccount={setSelectedAccountLedgerId}
           hideHeaderFilters={true}
         />
       )}
 
-      {/* SUBMODULE 4: MEMBER TRANSACTIONS AUDIT */}
+      {/* VIEW 4: MEMBER TRANSACTION AUDIT */}
       {activeTab === 'member_ledger' && (
         <div className="space-y-4">
+          {/* At-a-Glance Member Cashflow Summary Above Data Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Transactions
+              </span>
+              <div className="flex items-baseline space-x-2 mt-1">
+                <span className="text-lg font-bold font-mono tabular-nums text-white">
+                  {memberTotals.rowCount.toLocaleString()}
+                </span>
+                <span className="text-xs text-slate-400 tabular-nums">
+                  · {memberTotals.uniqueMembers} members
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Total Debit / Outflow
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-1 block">
+                {formatMoney(memberTotals.totalDebit)}
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Total Credit / Inflow
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-blue-400 mt-1 block">
+                {formatMoney(memberTotals.totalCredit)}
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Principal & Interest
+              </span>
+              <div className="text-xs font-mono tabular-nums text-slate-300 mt-1.5 space-y-0.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Principal:</span>
+                  <span className="font-bold text-emerald-400">{formatMoney(memberTotals.totalPrincipal)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Interest:</span>
+                  <span className="font-bold text-amber-400">{formatMoney(memberTotals.totalInterest)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
             <ExcelGridTable
               data={filteredMemberTransactions}
               columns={memberColumns}
-              title={`Member Subsidiary Ledger Audit · ${selectedPeriodId === 'all' ? 'All Accounting Periods' : activePeriod?.name || 'Current Period'}`}
-              subtitle={`Historical transactions across Savings, Share Capital (CBU), and Loans for ${activeBranchName}.`}
-              exportFileName={`member_subsidiary_${selectedPeriodId === 'all' ? 'all' : activePeriod?.id || 'export'}`}
+              title={`Member Transaction Audit · ${activePeriodLabel}`}
+              subtitle={`Chronological Savings, Share Capital (CBU), and Loan movements for ${activeBranchName}.`}
+              exportFileName={`member_audit_${selectedPeriodId === 'all' ? 'all' : activePeriod?.id || 'export'}`}
               defaultSortKey="date"
               defaultSortDir="asc"
               isLoading={isLoading}
-              emptyMessage="No member transactions found matching the selected accounting period and branch."
+              emptyMessage="No member transactions found matching the selected filters."
             />
-          </div>
-
-          {/* Member Transactions Total Strip */}
-          <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-6">
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Transactions</span>
-                <span className="font-mono font-bold text-white text-sm">{memberTotals.rowCount}</span>
-              </div>
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Total Outflow / Debits</span>
-                <span className="font-mono font-bold text-emerald-400 text-sm">{formatMoney(memberTotals.totalDebit)}</span>
-              </div>
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <span className="text-slate-500 text-[10px] uppercase block font-medium">Total Inflow / Credits</span>
-                <span className="font-mono font-bold text-blue-400 text-sm">{formatMoney(memberTotals.totalCredit)}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={handleExportCSV}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Export CSV</span>
-              </button>
-              <button
-                onClick={() => setIsPrintModalOpen(true)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Document</span>
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -1276,11 +1488,19 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
         onClose={() => setIsPrintModalOpen(false)}
         coopProfile={coopProfile}
         currentUser={currentUser}
-        periodName={selectedPeriodId === 'all' ? 'All Accounting Periods' : activePeriod?.name || 'Selected Period'}
-        startDate={selectedPeriodId === 'all' ? undefined : (activePeriod?.start_date || customStartDate)}
-        endDate={selectedPeriodId === 'all' ? undefined : (activePeriod?.end_date || customEndDate)}
+        periodName={activePeriodLabel}
+        startDate={
+          selectedPeriodId === 'all'
+            ? customStartDate || ''
+            : activePeriod?.start_date || customStartDate || ''
+        }
+        endDate={
+          selectedPeriodId === 'all'
+            ? customEndDate || ''
+            : activePeriod?.end_date || customEndDate || ''
+        }
         branchName={activeBranchName}
-        activeSheet={activeTab === 'subsidiary_ledger' ? 'member' : activeTab === 'member_ledger' ? 'member' : 'gl'}
+        activeSheet={activeTab === 'journal_ledger' ? 'gl' : 'member'}
         selectedGlAccountsCount={selectedGlCodes.size}
         totalGlAccountsCount={accounts.length}
         selectedMemberName={selectedMemberName}

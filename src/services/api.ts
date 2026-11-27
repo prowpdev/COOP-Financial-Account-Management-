@@ -1364,10 +1364,6 @@ deleteMemberType : async (id) =>{
       body: JSON.stringify({ step, performed_by })
     }),
   seedSampleMembers: () => fetchApi<{ success: boolean; message: string; data?: any }>('/system/seed-sample-data', { method: 'POST' }),
-  runVerificationTests: () =>
-    fetchApi<{ success: boolean; total_tests: number; passed_count: number; all_passed: boolean; results: any[] }>('/system/run-verification-tests', {
-      method: 'POST'
-    }),
 
   // System Notifications (Loan Applications & Interest Received)
   getNotifications: async (params?: { category?: string; unread_only?: boolean; member_id?: string; limit?: number }) => {

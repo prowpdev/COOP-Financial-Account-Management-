@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Building2,
   RefreshCw,
-  CheckCircle2,
   UserCircle,
   MapPin,
   Sun,
@@ -38,7 +37,6 @@ import { useNotice } from './useNotice';
 interface HeaderProps {
   cooperativeName: string;
   currentUser: User;
-  onOpenVerification: () => void;
   onResetSeed: () => void;
   isResetting: boolean;
   isSidebarCollapsed?: boolean;
@@ -65,7 +63,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   cooperativeName,
   currentUser,
-  onOpenVerification,
   onResetSeed,
   isResetting: isResettingProp = false,
   isSidebarCollapsed = false,
@@ -526,17 +523,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* 15 Criteria Verification Button (Desktop) */}
-            <button
-              id="open-verification-btn"
-              onClick={onOpenVerification}
-              className="hide hidden lg:flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-              <span className="hidden xl:inline">15 Criteria</span>
-              <span className="bg-emerald-700 text-emerald-100 text-xs px-1.5 py-0.2 rounded-full font-bold">15/15</span>
-            </button>
-
             {/* Text Size Accessibility Toggle */}
             {onToggleTextSize && (
               <button
@@ -670,21 +656,6 @@ export const Header: React.FC<HeaderProps> = ({
                       <span>User Documents</span>
                     </button>
                   )}
-
-                  {/* 15 Criteria */}
-                  <button
-                    onClick={() => {
-                      onOpenVerification();
-                      setShowMobileMenu(false);
-                    }}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
-                  >
-                    <div className="flex items-center space-x-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>15 Criteria Tests</span>
-                    </div>
-                    <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full">15/15</span>
-                  </button>
 
                   {/* Dark/Light mode on mobile */}
                   {onToggleTheme && (
