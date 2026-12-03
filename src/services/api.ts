@@ -1,7 +1,7 @@
 import { ShareCapitalSetting, User } from '../types';
 import { loadAuthSession } from './authSession';
 
-export const DEFAULT_API_BASE = 'http://coop-backend.test/api/';
+export const DEFAULT_API_BASE = 'https://prowpdev.com/api/';
 
 const getInitialApiBase = (): string => {
   if (typeof window !== 'undefined') {

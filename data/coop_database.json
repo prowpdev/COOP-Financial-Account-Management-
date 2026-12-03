@@ -6120,7 +6120,8 @@
       "branch_id": "branch_tar",
       "user_id": null,
       "created_at": "2026-11-18T01:01:25.581Z",
-      "reason": "Verify toggle OFF"
+      "reason": "Verify toggle OFF",
+      "cooperative_id": "coop_01"
     },
     {
       "id": "audit_1794963685602_buvaz9",
@@ -6131,7 +6132,8 @@
       "branch_id": "branch_tar",
       "user_id": null,
       "created_at": "2026-11-18T01:01:25.602Z",
-      "reason": "Restore toggle ON"
+      "reason": "Restore toggle ON",
+      "cooperative_id": "coop_01"
     },
     {
       "id": "audit_1794963685623_hjhnw0",
@@ -6142,7 +6144,8 @@
       "branch_id": "branch_tar",
       "user_id": null,
       "created_at": "2026-11-18T01:01:25.623Z",
-      "reason": "Toggled module visibility"
+      "reason": "Toggled module visibility",
+      "cooperative_id": "coop_01"
     },
     {
       "id": "audit_1794963685642_ygioob",
@@ -6153,7 +6156,8 @@
       "branch_id": "branch_tar",
       "user_id": null,
       "created_at": "2026-11-18T01:01:25.642Z",
-      "reason": "Toggled module visibility"
+      "reason": "Toggled module visibility",
+      "cooperative_id": "coop_01"
     }
   ],
   "user_roles": [

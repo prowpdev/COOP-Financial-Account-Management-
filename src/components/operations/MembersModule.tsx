@@ -180,7 +180,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
       )
     };
 
-    return [...baseCols, ...dynamicCustomCols, actionCol];
+    return [...baseCols, actionCol];
   }, [customFields, onNavigateToProfile]);
 
   const [form, setForm] = useState({
