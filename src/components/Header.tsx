@@ -322,7 +322,7 @@ useEffect(() => {
                   title="Toggle sidebar modules ON or OFF (Loan, CBU, Savings, etc.)"
                   className={`flex items-center space-x-2 rounded-xl px-2.5 py-1.5 border transition cursor-pointer text-left ${
                     showModulesMenu
-                      ? 'bg-emerald-600/20 border-emerald-500/60 text-white shadow-sm'
+                      ? 'header-modules-trigger-open bg-emerald-600/20 border-emerald-500/60 text-white shadow-sm'
                       : 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 hover:border-emerald-500/50 text-slate-200'
                   }`}
                 >

@@ -835,7 +835,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                     onClick={() => onRowClick && onRowClick(item)}
                     className={`transition group cursor-pointer ${
                       isSelectedRow
-                        ? 'bg-emerald-950/20'
+                        ? 'excel-row-selected bg-emerald-950/20'
                         : rowIndex % 2 === 1
                         ? 'bg-slate-900/40 hover:bg-slate-800/50'
                         : 'bg-transparent hover:bg-slate-800/50'
@@ -846,7 +846,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                       <td
                         className={`w-12 text-center font-mono text-[11px] select-none border-r border-slate-800/90 ${
                           isSelectedRow
-                            ? 'bg-emerald-900/30 text-emerald-300 font-bold'
+                            ? 'excel-row-idx-selected bg-emerald-900/30 text-emerald-300 font-bold'
                             : 'bg-slate-950/60 text-slate-500 group-hover:text-slate-300'
                         }`}
                       >

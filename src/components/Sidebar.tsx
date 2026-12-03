@@ -458,14 +458,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   if (onCloseMobile) onCloseMobile();
                 }}
                 title={isCollapsed ? 'Member Portal (Self-Service Dashboard & Passbook)' : undefined}
-                className={`w-full flex items-center rounded-xl font-semibold transition cursor-pointer group ${
+                className={`sidebar-portal-btn w-full flex items-center rounded-xl font-semibold transition cursor-pointer group ${
                   isCollapsed
                     ? 'justify-center p-3 bg-emerald-950/50 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-500/40 shadow-sm'
                     : 'justify-between px-3 py-2.5 bg-gradient-to-r from-emerald-950/80 to-teal-950/80 hover:from-emerald-900 hover:to-teal-900 text-emerald-200 border border-emerald-500/40 shadow-sm'
                 }`}
               >
                 <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
-                  <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 group-hover:scale-110 transition shrink-0">
+                  <div className="sidebar-portal-icon-well w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 group-hover:scale-110 transition shrink-0">
                     <UserCircle className="w-4 h-4 text-emerald-300" />
                   </div>
                   {!isCollapsed && (
@@ -480,7 +480,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </div>
                 {!isCollapsed && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 uppercase tracking-wider shrink-0">
+                  <span className="sidebar-portal-badge text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 uppercase tracking-wider shrink-0">
                     Portal
                   </span>
                 )}

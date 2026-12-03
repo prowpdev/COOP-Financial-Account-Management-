@@ -536,7 +536,7 @@ const getErrorMessage = (error: unknown): string => {
                 }}
                 className={`py-3 px-4 rounded-2xl flex items-center justify-center space-x-2 transition-all cursor-pointer ${
                   activePortal === "staff"
-                    ? "bg-slate-800 text-emerald-400 shadow-md border border-slate-700/80 font-bold"
+                    ? "auth-portal-tab-active bg-slate-800 text-emerald-400 shadow-md border border-slate-700/80 font-bold"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
                 }`}
               >
