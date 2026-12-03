@@ -384,12 +384,28 @@ export default function App() {
     }
   }, [currentUser?.role_id, currentUser?.is_super_admin, activeTab]);
 
+  // Redirect away from a module as soon as it is switched OFF, and when
+  // a disabled module is restored from the URL or browser history.
+  useEffect(() => {
+    const isSuperAdmin = currentUser?.role_id === 'role_superadmin' || Boolean(currentUser?.is_super_admin);
+    if (isSuperAdmin) return;
+
+    const moduleItem = SIDEBAR_MODULE_TOGGLES.find(item => item.tabId === activeTab);
+    if (!moduleItem) return;
+
+    const toggle = featureToggles.find(item => item.key === moduleItem.key);
+    if (toggle && !toggle.enabled) {
+      navigateToTab('dashboard');
+    }
+  }, [activeTab, featureToggles, currentUser?.role_id, currentUser?.is_super_admin]);
+
   const handleToggleModule = async (
     key: string,
     enabled: boolean,
     meta?: { name?: string; description?: string }
   ) => {
     const previous = featureToggles;
+   
     setFeatureToggles(prev => {
       const exists = prev.some(t => t.key === key);
       if (exists) {
@@ -407,8 +423,9 @@ export default function App() {
       ];
     });
 
+    let verifiedEnabled: boolean;
     try {
-      const res = await api.toggleFeature(
+      await api.toggleFeature(
         key,
         enabled,
         currentUser?.name || 'Administrator',
@@ -416,17 +433,27 @@ export default function App() {
         meta?.name,
         meta?.description
       );
-      if (res?.toggle) {
-        setFeatureToggles(prev => {
-          const exists = prev.some(t => t.key === key);
-          return exists
-            ? prev.map(t => (t.key === key ? { ...t, ...res.toggle } : t))
-            : [...prev, res.toggle];
-        });
+
+      const toggleRes = await api.getFeatureToggles();
+      const refreshedToggles = toggleRes.data;
+      if (!Array.isArray(refreshedToggles)) {
+        throw new Error('Unable to verify module status: feature toggles were not returned by configuration.');
       }
+
+      const updatedToggle = refreshedToggles.find((toggle: FeatureToggle) => toggle.key === key);
+      if (!updatedToggle) {
+        throw new Error(`Unable to verify module status for "${meta?.name || key}".`);
+      }
+
+      setFeatureToggles(refreshedToggles);
+      verifiedEnabled = updatedToggle.enabled;
     } catch (error) {
       setFeatureToggles(previous);
       throw error;
+    }
+
+    if (verifiedEnabled !== enabled) {
+      throw new Error(`Module "${meta?.name || key}" did not change to the requested status.`);
     }
   };
 

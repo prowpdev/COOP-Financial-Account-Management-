@@ -77,7 +77,7 @@ class HomeController extends BaseController
     {
         $this->json([
             'status'     => 'online',
-            'system'     => 'Mayap Care Agriculture Cooperative API',
+            'system'     => 'Cooperative ERP System - web application  API',
             'version'    => '1.0.0',
             'database'   => 'connected',
             'timestamp'  => date('c')
@@ -727,7 +727,7 @@ mysql -u root -p cooperative_db < database/cooperative_db.sql`}
               <div className="relative rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-slate-300 overflow-x-auto max-h-[500px]">
                 <pre className="text-slate-300 leading-relaxed whitespace-pre font-mono text-[11px]">
 {`-- =====================================================================
--- MAYAP CARE AGRICULTURE COOPERATIVE
+-- Cooperative ERP System - web application 
 -- PRODUCTION-READY SQL SCHEMA FOR PHP MVC BACKEND ARCHITECTURE
 -- Database: cooperative_db | Encoding: utf8mb4_unicode_ci
 -- Status: CLEAN BASELINE (0 sample members, 0 loans, 0 vouchers)

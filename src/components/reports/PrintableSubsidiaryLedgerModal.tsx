@@ -107,7 +107,7 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
     window.print();
   };
 
-  const coopName = coopProfile?.name || 'Mayap Care Agriculture Cooperative';
+  const coopName = coopProfile?.name || 'Cooperative ERP System - web application';
   const regNo = coopProfile?.registration_no || 'CDA Reg. 9502-100234';
   const tin = (coopProfile as any)?.tin || 'TIN: 009-876-543-000';
   const address = coopProfile?.address || 'Poblacion Plaza, Tarlac City, Philippines';

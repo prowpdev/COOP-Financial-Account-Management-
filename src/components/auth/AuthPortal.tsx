@@ -1494,7 +1494,7 @@ const getErrorMessage = (error: unknown): string => {
 
           {/* Footer note */}
           <div className="text-center mt-6 text-xs text-slate-500">
-            Mayap Care Agriculture Cooperative Core System • CDA Compliant •
+            Cooperative ERP System - web application Core System • CDA Compliant •
             Automated Ledger Engine
           </div>
         </div>

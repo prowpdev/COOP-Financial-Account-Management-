@@ -33,6 +33,7 @@ use App\Controllers\MigrationController;
 use App\Controllers\NotificationController;
 use App\Controllers\NumberingFormatController;
 use App\Controllers\PaymentAllocationRuleController;
+use App\Controllers\FeatureToggleController;
 use App\Middleware\JwtAuthMiddleware;
 
 /** @var Router $router */
@@ -305,10 +306,10 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->delete('/api/config/savings-products/:id', [SavingsController::class, 'destroy']);
 
     // Feature Toggles
-    $router->get('/api/feature-toggles', [ConfigController::class, 'featureToggles']);
-    $router->get('/api/config/feature-toggles', [ConfigController::class, 'featureToggles']);
-    $router->post('/api/feature-toggles', [ConfigController::class, 'updateToggle']);
-    $router->post('/api/config/feature-toggles/toggle', [ConfigController::class, 'updateToggle']);
+    $router->get('/api/feature-toggles', [FeatureToggleController::class, 'index']);
+    $router->get('/api/config/feature-toggles', [FeatureToggleController::class, 'index']);
+    $router->post('/api/feature-toggles', [FeatureToggleController::class, 'update']);
+    $router->post('/api/config/feature-toggles/toggle', [FeatureToggleController::class, 'update']);
 
     // System Settings
     $router->get('/api/system-settings', [ConfigController::class, 'systemSettings']);

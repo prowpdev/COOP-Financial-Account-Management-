@@ -98,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
 useEffect(() => {
   const fetchCoopProfile = async () => {
     try {
-      const response = await api.getCoopProfile();
+      const response = await api.getCooperativeData(currentUser.cooperative_id);
       setCoopData(response.data);
     } catch (error) {
       console.error('Failed to load cooperative data:', error);
@@ -164,9 +164,9 @@ useEffect(() => {
   }, [showMobileMenu, showModulesMenu]);
 
   const handleToggleSidebarModule = async (mod: SidebarModuleToggleItem) => {
-    console.log(mod)
     if (!onToggleModule || togglingModuleKey) return;
     const nextEnabled = !isModuleEnabled(mod.key);
+
     setTogglingModuleKey(mod.key);
     try {
       await onToggleModule(mod.key, nextEnabled, {
@@ -174,7 +174,7 @@ useEffect(() => {
         description: mod.description
       });
     } catch (error: any) {
-      // showNotice(error?.message || `Failed to toggle ${mod.label}.`, 'error');
+      showNotice(error?.message || `Failed to toggle ${mod.label}.`, 'error');
     } finally {
       setTogglingModuleKey(null);
     }
@@ -279,13 +279,15 @@ useEffect(() => {
                   {coopData?.name || 'Cooperative ERP system'}
                 </span>
                 <span className="hidden lg:inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold border border-emerald-500/30 shrink-0">
-                 ERP System
+                 {coopData?.id}
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] text-slate-400 font-medium truncate">
              {coopData?.cda_registration_no || 'N/A'} • {currentUser.branch_name || 'Main Branch'}
+            
 
               </p>
+             
             </div>
           </div>
 

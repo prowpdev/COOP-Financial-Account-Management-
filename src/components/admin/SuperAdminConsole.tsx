@@ -97,7 +97,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
   // Cooperative Form
   const [coopForm, setCoopForm] = useState({
-    name: cooperativeProfile?.name || 'Mayap Care Agriculture Cooperative',
+    name: cooperativeProfile?.name || 'Cooperative ERP System - web application',
     registration_no: cooperativeProfile?.registration_no || 'CDA-REG-2024-8849',
     tax_id: cooperativeProfile?.tax_id || '009-847-231-000',
     address: cooperativeProfile?.address || 'Provincial Capitol Compound, Tarlac City',

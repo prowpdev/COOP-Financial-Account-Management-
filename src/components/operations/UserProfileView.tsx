@@ -51,6 +51,8 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
 
   // Edit Form Fields
   const [formData, setFormData] = useState({
@@ -81,6 +83,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setFeedback(null);
     try {
       const res = await api.getUserProfile(currentUser.id);
+      console.log(res)
       if (res.success && res.data) {
         setUserProfile(res.data);
         setFormData({
@@ -273,6 +276,23 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     }
     return (nameStr.substring(0, 2) || 'US').toUpperCase();
   };
+  const handleSavePassword = async () => {
+    if (!formData.password) {
+      setPasswordFeedback({ type: 'error', message: 'Please specify your new password.' });
+    }
+    if (formData.password.length < 6) {
+      setPasswordFeedback({ type: 'error', message: 'Password must be at least 6 characters long.' });
+    }
+    if (formData.password !== formData.confirm_password) {
+      setPasswordFeedback({ type: 'error', message: 'New password and password confirmation do not match.' });
+    }
+   
+    const res = await api.updateUserPassword(userProfile.id, formData.password);
+    if (res.success) {
+      setPasswordFeedback({ type: 'success', message: 'Password updated successfully.' });
+      setTimeout(() => {setIsChangingPassword(false);setPasswordFeedback(null);formData = { ...formData, password: '', confirm_password: '' }},500);
+    }
+  }
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12 animate-in fade-in duration-200">
@@ -652,12 +672,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               {isEditing ? (
                 <input
                   type="text"
+                  disabled
                   name="username"
                   value={formData.username}
                   onChange={handleInputChange}
                   placeholder="e.g. admin01"
                   required
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs font-mono text-emerald-400">
@@ -674,12 +695,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               {isEditing ? (
                 <input
                   type="email"
+                  disabled
                   name="email"
                   value={formData.email}
                   onChange={handleInputChange}
                   placeholder="e.g. jhomel@example.com"
                   required
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs text-slate-200 flex items-center gap-2">
@@ -719,11 +741,12 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               {isEditing ? (
                 <input
                   type="text"
+                  disabled
                   name="title"
                   value={formData.title}
                   onChange={handleInputChange}
                   placeholder="e.g. Senior Loan Officer / Branch Auditor"
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs text-slate-200 flex items-center gap-2">
@@ -790,6 +813,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 Credentials, assigned permissions, and system access role.
               </p>
             </div>
+
 
             <span className="px-3 py-1 rounded-xl bg-indigo-500/10 text-indigo-300 font-semibold text-xs border border-indigo-500/20">
               Role: {userProfile.role_name || userProfile.role_id}
@@ -900,6 +924,31 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-3 pt-2 text-xs animate-in fade-in">
+                   {/* Feedback banner (Success / Error notification) */}
+      {passwordFeedback && (
+        <div
+          className={`p-4 rounded-2xl flex items-center justify-between gap-3 text-xs border ${
+            passwordFeedback.type === 'success'
+              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {passwordFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{passwordFeedback.message}</span>
+          </div>
+          <button
+            onClick={() => setPasswordFeedback(null)}
+            className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                       New Password
@@ -949,7 +998,11 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                         </span>
                       )}
                     </div>
+                    
                   )}
+                  <div className="text-[11px] text-slate-400 flex justify-end">
+                    <button onClick={handleSavePassword} type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-400 text-white font-semibold text-xs shadow transition cursor-pointer shrink-0" fdprocessedid="1ni7xk">Save</button>
+                  </div>
                 </div>
               )}
             </div>

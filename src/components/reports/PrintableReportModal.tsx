@@ -51,7 +51,7 @@ export const PrintableReportModal: React.FC<PrintableReportModalProps> = ({
     window.print();
   };
 
-  const coopName = coopProfile?.name || 'Mayap Care Agriculture Cooperative';
+  const coopName = coopProfile?.name || 'Cooperative ERP System - web application ';
   const regNo = coopProfile?.registration_no || 'CDA Reg. 9502-100234';
   const address = coopProfile?.address || 'Poblacion Plaza, Tarlac City, Philippines';
   const contact = coopProfile?.phone || coopProfile?.contact_phone || '+63 (045) 982-1200';

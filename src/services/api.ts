@@ -1078,7 +1078,8 @@ getLoanApplications: async (params?: {
   // Dashboard Stats
   getDashboardStats: (branch_id?: string) =>
     fetchApi<{ success: boolean; data: any }>(`/dashboard/stats${branch_id ? `?branch_id=${branch_id}` : ''}`),
-
+  getCooperativeData: (coopId?: string) =>
+    fetchApi<{ success: boolean; data: any }>(`/coop/${coopId}`),
   // Config Entity Direct Getters
   getCoopProfile: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/config/all');
@@ -1098,7 +1099,21 @@ getLoanApplications: async (params?: {
   },
   getFeatureToggles: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/config/all');
-    return { success: true, data: res.data?.feature_toggles || [] };
+    const toggles = res.data?.feature_toggles;
+    return {
+      success: true,
+      data: Array.isArray(toggles)
+        ? toggles.map(toggle => ({
+            ...toggle,
+            key: toggle.key || toggle.feature_key,
+            enabled:
+              toggle.enabled === true ||
+              toggle.enabled === 1 ||
+              toggle.enabled === '1' ||
+              toggle.enabled === 'true'
+          }))
+        : []
+    };
   },
   getAccounts: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/config/all');
@@ -1188,6 +1203,12 @@ deleteMemberType : async (id) =>{
   getUserProfile: (userId?: string) => {
     const endpoint = userId ? `/users/${encodeURIComponent(userId)}` : '/users/profile';
     return fetchApi<{ success: boolean; data: User; message?: string }>(endpoint);
+  },
+  updateUserPassword: (userId: string, newPassword: string) =>{
+    return fetchApi<{ success: boolean; message: string; data: User }>(`/auth/change-password`, {
+      method: 'PUT',
+      body: JSON.stringify({ user_id: userId, password: newPassword })
+    });
   },
   updateUserProfile: (userIdOrData: string | (Partial<User> & { password?: string; id?: string }), data?: Partial<User> & { password?: string }) => {
     let endpoint = '/users/profile';

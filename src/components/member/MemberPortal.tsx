@@ -1506,7 +1506,7 @@ export const MemberPortal: React.FC<MemberPortalProps> = ({
                 <CreditCard className="w-12 h-12 text-slate-600 mx-auto" />
                 <h3 className="text-base font-bold text-white">No Active Loans</h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  You do not currently have an active credit facility with Mayap Care Agriculture Cooperative.
+                  You do not currently have an active credit facility with Cooperative ERP System - web application.
                 </p>
                 <div className="mt-2 text-xs text-slate-400 bg-slate-950/60 p-3 rounded-xl border border-slate-800 max-w-md mx-auto">
                   <span>Loan inquiries and credit facility approvals are handled directly at the cooperative branch counter.</span>
@@ -2007,7 +2007,7 @@ export const MemberPortal: React.FC<MemberPortalProps> = ({
               {/* Coop Header */}
               <div className="text-center pb-4 border-b border-slate-800 space-y-1">
                 <h2 className="text-base font-black tracking-tight text-white uppercase">
-                  Mayap Care Agriculture Cooperative
+                  Cooperative ERP System - web application 
                 </h2>
                 <p className="text-[11px] text-slate-400">CDA Registration No. CDA-REG-9502-100234 • CIN: 0102030405</p>
                 <p className="text-[11px] text-slate-400">Tarlac Main Branch • Victoria / Gerona Service Area, Tarlac</p>
