@@ -33,7 +33,9 @@ import {
   Calculator,
   Receipt,
   Check,
-  Share2
+  Share2,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Member } from '../../types';
@@ -43,6 +45,8 @@ interface MemberPortalProps {
   member: Member;
   onLogout: () => void;
   onSwitchToStaff?: () => void;
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
 }
 
 /**
@@ -451,7 +455,9 @@ const mapMemberDashboardData = (data: any) => {
 export const MemberPortal: React.FC<MemberPortalProps> = ({
   member,
   onLogout,
-  onSwitchToStaff
+  onSwitchToStaff,
+  theme = 'dark',
+  onToggleTheme
 }) => {
   const getInitialTab = (): 'transactions' | 'loans' | 'savings' | 'cbu' | 'calculator' | 'profile' => {
     try {
@@ -705,6 +711,22 @@ export const MemberPortal: React.FC<MemberPortalProps> = ({
               >
                 <Building2 className="w-3.5 h-3.5 text-blue-400" />
                 <span className="hidden sm:inline">Staff View</span>
+              </button>
+            )}
+
+            {onToggleTheme && (
+              <button
+                type="button"
+                id="btn-member-toggle-theme"
+                onClick={onToggleTheme}
+                title={theme === 'dark' ? 'Switch to Light mode' : 'Switch to Dark mode'}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-blue-400" />
+                )}
               </button>
             )}
 
@@ -1007,7 +1029,7 @@ export const MemberPortal: React.FC<MemberPortalProps> = ({
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
             }`}
           >
-            <Calculator className="w-4 h-4 text-amber-400" />
+            <Calculator className={`w-4 h-4 ${activeTab === 'calculator' ? 'text-white' : 'text-amber-400'}`} />
             <span>Loan Calculator & Simulator</span>
           </button>
 

@@ -240,7 +240,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Architecture Highlights & Quick Access */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-850 rounded-2xl p-6 border border-slate-800">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-800 rounded-2xl p-6 border border-slate-800">
         <h3 className="text-base font-bold text-white">Dynamic Architecture Highlights</h3>
         <p className="text-xs text-slate-400 mt-1 max-w-3xl">
           This system completely decouples business logic from source code. Any loan interest rate, fee, penalty rule, Chart of Accounts, accounting debit/credit mapping, approval threshold, document numbering, or member custom field can be modified directly from the Configuration Center.

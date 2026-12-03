@@ -297,7 +297,7 @@ useEffect(() => {
             <button
               onClick={() => onNavigateTab?.('user_profile')}
               title="View and edit your user profile & assignments"
-              className="hidden lg:flex items-center bg-slate-800/90 hover:bg-slate-750 hover:border-blue-500/50 rounded-xl px-2.5 py-1.5 border border-slate-700 transition cursor-pointer text-left group"
+              className="hidden lg:flex items-center bg-slate-800/90 hover:bg-slate-700/80 hover:border-blue-500/50 rounded-xl px-2.5 py-1.5 border border-slate-700 transition cursor-pointer text-left group"
             >
               <UserCircle className="w-4 h-4 text-blue-400 group-hover:text-blue-300 mr-2 shrink-0 transition-colors" />
               <div className="flex flex-col">
@@ -561,7 +561,7 @@ useEffect(() => {
                 id="btn-toggle-theme"
                 onClick={onToggleTheme}
                 title={theme === 'dark' ? 'Switch to Light mode' : 'Switch to Dark mode'}
-                className="hidden sm:flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
+                className="flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4 text-amber-400" />

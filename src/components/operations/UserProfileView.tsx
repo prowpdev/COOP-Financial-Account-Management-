@@ -279,20 +279,27 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const handleSavePassword = async () => {
     if (!formData.password) {
       setPasswordFeedback({ type: 'error', message: 'Please specify your new password.' });
+      return;
     }
     if (formData.password.length < 6) {
       setPasswordFeedback({ type: 'error', message: 'Password must be at least 6 characters long.' });
+      return;
     }
     if (formData.password !== formData.confirm_password) {
       setPasswordFeedback({ type: 'error', message: 'New password and password confirmation do not match.' });
+      return;
     }
-   
+
     const res = await api.updateUserPassword(userProfile.id, formData.password);
     if (res.success) {
       setPasswordFeedback({ type: 'success', message: 'Password updated successfully.' });
-      setTimeout(() => {setIsChangingPassword(false);setPasswordFeedback(null);formData = { ...formData, password: '', confirm_password: '' }},500);
+      setTimeout(() => {
+        setIsChangingPassword(false);
+        setPasswordFeedback(null);
+        setFormData(prev => ({ ...prev, password: '', confirm_password: '' }));
+      }, 500);
     }
-  }
+  };
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12 animate-in fade-in duration-200">
@@ -678,7 +685,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   onChange={handleInputChange}
                   placeholder="e.g. admin01"
                   required
-                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-900/70 border border-slate-700 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs font-mono text-emerald-400">
@@ -701,7 +708,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   onChange={handleInputChange}
                   placeholder="e.g. jhomel@example.com"
                   required
-                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-900/70 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs text-slate-200 flex items-center gap-2">
@@ -746,7 +753,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   value={formData.title}
                   onChange={handleInputChange}
                   placeholder="e.g. Senior Loan Officer / Branch Auditor"
-                  className="w-full px-3.5 py-2.5 bg-slate-550 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-900/70 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                 />
               ) : (
                 <div className="px-3.5 py-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl text-xs text-slate-200 flex items-center gap-2">

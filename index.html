@@ -11,6 +11,14 @@
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
+    <script>
+      try {
+        var t = localStorage.getItem('coop_theme') || localStorage.getItem('mayap_theme');
+        if (t === 'light') {
+          document.documentElement.classList.add('light');
+        }
+      } catch (e) {}
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -310,7 +310,7 @@ export const GLReconciliationView: React.FC<GLReconciliationViewProps> = ({
                 {/* Header row */}
                 <div
                   onClick={() => setExpandedCheck(isExpanded ? null : check.id)}
-                  className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-pointer bg-slate-950/40 hover:bg-slate-850/40 transition select-none"
+                  className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-pointer bg-slate-950/40 hover:bg-slate-800/40 transition select-none"
                 >
                   <div className="flex items-start sm:items-center space-x-3.5">
                     <div className="p-2.5 bg-slate-900 rounded-xl border border-slate-800">

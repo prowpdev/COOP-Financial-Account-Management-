@@ -601,6 +601,8 @@ export default function App() {
   if (!authSession) {
     return (
       <AuthPortal
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onSuccess={async (session) => {
           try {
             await saveAuthSession(session);
@@ -623,6 +625,8 @@ export default function App() {
     return (
       <MemberPortal
         member={authSession.member}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onLogout={handleLogout}
         onSwitchToStaff={() => {
           handleLogout();
@@ -634,6 +638,8 @@ export default function App() {
   if (!currentUser) {
     return (
       <AuthPortal
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onSuccess={async (session) => {
           try {
             await saveAuthSession(session);

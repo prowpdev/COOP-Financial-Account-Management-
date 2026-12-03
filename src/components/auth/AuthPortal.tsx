@@ -21,6 +21,8 @@ import {
   Layers,
   KeyRound,
   FileCheck,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { api } from "../../services/api";
 import { AuthSession } from "../../types";
@@ -30,11 +32,15 @@ const apiEndpoint = import.meta.env.VITE_API_BASE_URL;
 interface AuthPortalProps {
   onSuccess: (session: AuthSession) => void;
   initialMode?: "staff" | "member";
+  theme?: "dark" | "light";
+  onToggleTheme?: () => void;
 }
 
 export const AuthPortal: React.FC<AuthPortalProps> = ({
   onSuccess,
   initialMode = "staff",
+  theme = "dark",
+  onToggleTheme,
 }) => {
   const [activePortal, setActivePortal] = useState<"staff" | "member">(
     initialMode,
@@ -483,13 +489,30 @@ const getErrorMessage = (error: unknown): string => {
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center space-x-3 text-xs text-slate-400">
-            <span className="flex items-center space-x-1">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>CDA Compliant</span>
-            </span>
-            <span className="text-slate-600">•</span>
-            <span>Tarlac • Urdaneta • San Fernando • Gerona</span>
+          <div className="flex items-center space-x-3 text-xs text-slate-400">
+            <div className="hidden sm:flex items-center space-x-3">
+              <span className="flex items-center space-x-1">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>CDA Compliant</span>
+              </span>
+              <span className="text-slate-600">•</span>
+              <span>Tarlac • Urdaneta • San Fernando • Gerona</span>
+            </div>
+            {onToggleTheme && (
+              <button
+                type="button"
+                id="btn-auth-toggle-theme"
+                onClick={onToggleTheme}
+                title={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
+              >
+                {theme === "dark" ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-blue-400" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </header>

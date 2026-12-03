@@ -760,7 +760,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
               </div>
 
               {/* Capital Calculation Preview */}
-              <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-750 text-xs space-y-1.5">
+              <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-700 text-xs space-y-1.5">
                 <div className="flex justify-between">
                   <span className="text-slate-400">Total Subscribed Capital:</span>
                   <strong className="text-white">₱{(newAccount.subscribed_shares * newAccount.par_value).toLocaleString()}</strong>
