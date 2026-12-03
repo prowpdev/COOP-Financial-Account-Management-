@@ -92,6 +92,20 @@ export const Header: React.FC<HeaderProps> = ({
   const [isSavedNotice, setIsSavedNotice] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const modulesMenuRef = useRef<HTMLDivElement>(null);
+  const [coopData, setCoopData] = useState<any>(null);
+
+ 
+useEffect(() => {
+  const fetchCoopProfile = async () => {
+    try {
+      const response = await api.getCoopProfile();
+      setCoopData(response.data);
+    } catch (error) {
+      console.error('Failed to load cooperative data:', error);
+    }
+  };
+  fetchCoopProfile();
+}, []); 
 
   const isSuperAdmin =
     currentUser?.role_id === 'role_superadmin' || Boolean(currentUser?.is_super_admin);
@@ -150,6 +164,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, [showMobileMenu, showModulesMenu]);
 
   const handleToggleSidebarModule = async (mod: SidebarModuleToggleItem) => {
+    console.log(mod)
     if (!onToggleModule || togglingModuleKey) return;
     const nextEnabled = !isModuleEnabled(mod.key);
     setTogglingModuleKey(mod.key);
@@ -159,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
         description: mod.description
       });
     } catch (error: any) {
-      showNotice(error?.message || `Failed to toggle ${mod.label}.`, 'error');
+      // showNotice(error?.message || `Failed to toggle ${mod.label}.`, 'error');
     } finally {
       setTogglingModuleKey(null);
     }
@@ -176,6 +191,7 @@ export const Header: React.FC<HeaderProps> = ({
       setIsEnablingAll(false);
     }
   };
+
 
   const handleSeedDatabase = async () => {
     if (isSeeding) return;
@@ -260,14 +276,15 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="truncate">
               <div className="flex items-center space-x-2 truncate">
                 <span className="font-bold text-sm sm:text-base tracking-tight text-white truncate">
-                  {cooperativeName || 'Agri-Coop Multipurpose'}
+                  {coopData?.name || 'Cooperative ERP system'}
                 </span>
                 <span className="hidden lg:inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold border border-emerald-500/30 shrink-0">
-                  Agri-Coop Core
+                 ERP System
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] text-slate-400 font-medium truncate">
-                CDA Reg. No. CDA-REG-9502-100234 • Agriculture & Multi-Purpose
+             {coopData?.cda_registration_no || 'N/A'} • {currentUser.branch_name || 'Main Branch'}
+
               </p>
             </div>
           </div>

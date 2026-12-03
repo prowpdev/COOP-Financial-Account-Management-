@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { api } from "../../services/api";
 import { AuthSession } from "../../types";
+import { profile } from "console";
 
 const apiEndpoint = import.meta.env.VITE_API_BASE_URL;
 interface AuthPortalProps {

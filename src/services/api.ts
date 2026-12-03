@@ -1,7 +1,7 @@
 import { ShareCapitalSetting, User } from '../types';
 import { loadAuthSession } from './authSession';
-
-export const DEFAULT_API_BASE = 'https://prowpdev.com/api/';
+const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+export const DEFAULT_API_BASE = baseUrl;
 
 const getInitialApiBase = (): string => {
   if (typeof window !== 'undefined') {
