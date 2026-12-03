@@ -19,8 +19,10 @@ class MemberController extends BaseController
     public function import_members():array 
     {
         $data = $this->getRequestBody();
+        $data['branch_id'] = $this->getCurrentUserBranchId();
         $response = $this->members->insertMembers($data);
         $this->success($response,'success',200);
+
     }
     /**
      * GET /api/members

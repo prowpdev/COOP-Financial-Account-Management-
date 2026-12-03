@@ -27,7 +27,7 @@ class MemberService
             throw new \InvalidArgumentException('No members provided.');
         }
 
-        $defaultBranchId = $data['default_branch_id'] ?? null;
+        $defaultBranchId = $data['default_branch_id'] ?? $data['branch_id'] ?? null;
         $defaultMemberTypeId = $data['default_member_type_id'] ?? null;
 
         $sql = "
@@ -96,21 +96,15 @@ class MemberService
                     ?? $member['middle_name']
                     ?? ''
                 ));
-
-                $memberNo = trim((string) (
-                    $member['member_id_number']
-                    ?? $member['member_no']
-                    ?? ''
-                ));
-
+                $memberNo = $data['member_no'] ?? ('MEM-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT));
+    
                 if ($firstName === '' || $lastName === '' || $memberNo === '') {
                     throw new \InvalidArgumentException(
                         "First name, last name, and member number are required at index {$index}."
                     );
                 }
 
-                $branchId = $member['branch_id']
-                    ?? $defaultBranchId;
+                $branchId = $defaultBranchId;
 
                 $memberTypeId = $member['member_type_id']
                     ?? $defaultMemberTypeId;

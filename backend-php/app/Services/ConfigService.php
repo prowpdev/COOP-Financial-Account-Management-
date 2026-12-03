@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\BranchScope;
+use App\Core\AuditLogger;
 use PDO;
 
 class ConfigService
@@ -187,6 +188,78 @@ class ConfigService
     {
         $stmt = $this->db->prepare("UPDATE feature_toggles SET enabled = ? WHERE feature_key = ?");
         return $stmt->execute([$enabled ? 1 : 0, $featureKey]);
+    }
+
+    public function saveFeatureToggle(array $data): array
+    {
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+
+        try {
+            $stmt = $this->db->prepare(
+                'SELECT * FROM feature_toggles WHERE feature_key = :feature_key LIMIT 1'
+            );
+            $stmt->execute([':feature_key' => $data['key']]);
+            $previous = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+            $enabled = $data['enabled'] ? 1 : 0;
+            $name = $data['name'] ?? $previous['name'] ?? $data['key'];
+            $description = $data['description'] ?? $previous['description'] ?? null;
+
+            if ($previous === null) {
+                $stmt = $this->db->prepare(
+                    'INSERT INTO feature_toggles (id, feature_key, name, description, enabled)'
+                    . ' VALUES (:id, :feature_key, :name, :description, :enabled)'
+                );
+                $stmt->execute([
+                    ':id' => 'feat_' . bin2hex(random_bytes(6)),
+                    ':feature_key' => $data['key'],
+                    ':name' => $name,
+                    ':description' => $description,
+                    ':enabled' => $enabled,
+                ]);
+            } else {
+                $stmt = $this->db->prepare(
+                    'UPDATE feature_toggles'
+                    . ' SET name = :name, description = :description, enabled = :enabled'
+                    . ' WHERE feature_key = :feature_key'
+                );
+                $stmt->execute([
+                    ':name' => $name,
+                    ':description' => $description,
+                    ':enabled' => $enabled,
+                    ':feature_key' => $data['key'],
+                ]);
+            }
+
+            $saved = [
+                'feature_key' => $data['key'],
+                'name' => $name,
+                'description' => $description,
+                'enabled' => $data['enabled'],
+            ];
+            (new AuditLogger($this->db))->recordAuditTrail(
+                'Feature toggle: ' . $data['key'],
+                $previous,
+                $saved,
+                $data['changed_by'],
+                $data['reason'],
+                $previous === null ? 'CREATE' : 'UPDATE'
+            );
+
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+
+            return $saved;
+        } catch (\Throwable $exception) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
     }
 
     public function getAuditTrails() : array 

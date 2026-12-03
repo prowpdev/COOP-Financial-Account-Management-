@@ -18,5 +18,48 @@ class ConfigController extends BaseController
         $user = $this->getCurrentUser();
         $this->success($this->config->getAllConfig($user['cooperative_id']));
     }
+
+    public function featureToggles(): never
+    {
+        $this->success($this->config->getFeatureToggles());
+    }
+
+    public function updateToggle(): never
+    {
+        $input = $this->getRequestBody();
+        $key = $input['key'] ?? $input['feature_key'] ?? null;
+        $enabled = $input['enabled'] ?? $input['value'] ?? null;
+
+        if (!is_string($key) || trim($key) === '') {
+            $this->error('Feature key is required.', 422);
+        }
+
+        if (is_bool($enabled)) {
+            $enabledValue = $enabled;
+        } elseif (in_array($enabled, [0, 1, '0', '1'], true)) {
+            $enabledValue = (bool)$enabled;
+        } else {
+            $this->error('Enabled status must be a boolean.', 422);
+        }
+
+        foreach (['name', 'description', 'changed_by', 'reason'] as $field) {
+            if (isset($input[$field]) && !is_string($input[$field])) {
+                $this->error(ucfirst(str_replace('_', ' ', $field)) . ' must be a string.', 422);
+            }
+        }
+
+        $user = $this->getCurrentUser();
+        $savedToggle = $this->config->saveFeatureToggle([
+            'key' => trim($key),
+            'enabled' => $enabledValue,
+            'name' => $input['name'] ?? null,
+            'description' => $input['description'] ?? null,
+            'changed_by' => $input['changed_by'] ?? $user['full_name'] ?? 'Administrator',
+            'reason' => $input['reason'] ?? 'Feature toggle updated from configuration settings.',
+        ]);
+
+        $this->success($savedToggle, 'Feature toggle updated.');
+    }
+
     public function auditLogs(): array{$this->success($this->config->getAuditTrails());}
 }

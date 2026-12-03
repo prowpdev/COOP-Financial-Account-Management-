@@ -54,7 +54,7 @@ class UserModel
     public function findById(string $id): ?array
     {
         $sql = "
-            SELECT u.id, u.username, u.full_name, u.full_name AS name, u.email, u.role_id, u.branch_id, u.cooperative_id,
+            SELECT u.id, u.username, u.full_name, u.full_name AS name, u.email, u.role_id, u.branch_id, u.cooperative_id, u.phone, u.address, u.bio,
                    u.active, u.last_login, u.created_at,
                    r.name AS role_name, r.permissions AS role_permissions,
                    b.name AS branch_name, b.code AS branch_code, b.address AS branch_address, b.contact_number AS branch_phone,
@@ -296,6 +296,9 @@ class UserModel
             'username',
             'full_name',
             'email',
+            'phone',
+            'address',
+            'bio',
             'role_id',
             'branch_id',
             'cooperative_id',

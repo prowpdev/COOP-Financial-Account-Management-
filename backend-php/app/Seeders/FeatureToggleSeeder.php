@@ -15,42 +15,13 @@ class FeatureToggleSeeder
     public function run(): array
     {
         $features = [
-            [
-                'feat_appr',
-                'feature_approval_workflows',
-                'Tiered Approval Workflows',
-                'Multi-step role-based authorization for loans and capital adjustments',
-                'Security',
-                1,
-                '2026-09-12 08:07:46',
-            ],
-            [
-                'feat_cf',
-                'feature_custom_fields',
-                'Custom Member Fields',
-                'Enable dynamic custom fields for member profiles without code changes',
-                'Members',
-                1,
-                '2026-09-12 08:07:46',
-            ],
-            [
-                'feat_notif',
-                'feature_notification_rules',
-                'Automated SMS / Push Triggers',
-                'Trigger alerts on loan approvals, overdue payments, and scheduled dues',
-                'Communications',
-                1,
-                '2026-09-12 08:07:46',
-            ],
-            [
-                'feat_sub',
-                'feature_subsidiary_ledger',
-                'Subsidiary Ledger Tracking',
-                'Granular accounting subsidiary breakdown by member, loan, and cash drawers',
-                'Accounting',
-                1,
-                '2026-09-12 08:07:46',
-            ],
+            ['feat_loans', 'feature_loans', 'Loans & Credit Facility', 'Loan origination, schedules, and repayments', 'Financial Services', 0, date('Y-m-d H:i:s')],
+            ['feat_savings', 'feature_savings', 'Savings & Deposits', 'Savings account management and deposits', 'Financial Services', 0, date('Y-m-d H:i:s')],
+            ['feat_investments', 'feature_investments', 'Investments & Portfolios', 'Investment account management and portfolio tracking', 'Financial Services', 0, date('Y-m-d H:i:s')],
+            ['feat_payments', 'feature_payments', 'Payments & Transfers', 'Payment processing and fund transfers', 'Financial Services', 0, date('Y-m-d H:i:s')],
+            ['feat_reporting', 'feature_reporting', 'Reporting & Analytics', 'Advanced reporting and analytics tools for financial data', 'Analytics & Reporting', 0, date('Y-m-d H:i:s')],
+            ['feat_notifications', 'feature_notifications', 'Notifications & Alerts', 'Real-time notifications and alerts for account activities', 'User Experience Enhancements', 0, date('Y-m-d H:i:s')],
+            ['feat_api_access', 'feature_api_access', 'API Access & Integrations', 'Access to API endpoints for third-party integrations and services.', 'Developer Tools & Integrations', 0, date('Y-m-d H:i:s')],
         ];
 
         $sql = "

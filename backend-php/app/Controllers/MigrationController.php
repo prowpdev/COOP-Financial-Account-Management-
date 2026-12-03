@@ -88,6 +88,11 @@ public function migrate(): void
 
         try {
             $results = $this->migrationService->runMigration();
+            $migrationPath = BASE_PATH . '/database/migrations';
+            $appliedMigrations = (new MigrationRunner(
+                $this->db,
+                $migrationPath
+            ))->run();
 
             $totalCreated = count($results['tables_created']);
             $totalColsAdded = count($results['columns_added']);
@@ -111,6 +116,7 @@ public function migrate(): void
             $this->success([
                 'database'            => $results['database_name'],
                 'duration_ms'         => $results['duration_ms'],
+                'migrations_applied'  => $appliedMigrations,
                 'tables_checked'      => $results['tables_checked'],
                 'tables_created'      => $results['tables_created'],
                 'columns_added'       => $results['columns_added'],

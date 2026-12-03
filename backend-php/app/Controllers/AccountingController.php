@@ -284,11 +284,11 @@ class AccountingController extends BaseController
             $period = $this->accounting->createAccountingPeriod($input);
             $this->success(['period' => $period], 'Accounting period created successfully.');
         } catch (\Throwable $e) {
-             $this->error('Failed to create accounting period.', 400);
+             $this->error('Failed to create accounting period.' . $e->getMessage(), 400);
         }
     }
 
-    /**
+      /**
      * Automatically generate accounting periods for an entire year.
      * POST /api/config/accounting-periods/generate-year
      */

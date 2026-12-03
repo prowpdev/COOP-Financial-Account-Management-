@@ -33,7 +33,6 @@ use App\Controllers\MigrationController;
 use App\Controllers\NotificationController;
 use App\Controllers\NumberingFormatController;
 use App\Controllers\PaymentAllocationRuleController;
-use App\Controllers\FeatureToggleController;
 use App\Middleware\JwtAuthMiddleware;
 
 /** @var Router $router */
@@ -86,12 +85,13 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->get('/api/auth/me', [AuthController::class, 'me']);
     $router->post('/api/auth/logout', [AuthController::class, 'logout']);
     $router->post('/api/auth/change-password', [AuthController::class, 'changePassword']);
+    $router->put('/api/auth/change-password', [AuthController::class, 'changePassword']);
 
     // Staff User Accounts & Roles
     $router->get('/api/users', [UserController::class, 'index']);
     $router->get('/api/user-roles', [UserRoleController::class, 'index']);
     $router->get('/api/users/me', [UserController::class, 'profile']);
-    $router->put('/api/users/me', [UserController::class, 'updateProfile']);
+    $router->put('/api/users/:id', [UserController::class, 'updateProfile']);
     $router->get('/api/users/:id', [UserController::class, 'show']);
     $router->delete('/api/users/:id', [UserController::class, 'destroy']);
     //DOCUMENTS
@@ -264,6 +264,7 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->post('/api/config/accounting-periods/delete', [AccountingController::class, 'deleteAccountingPeriod']);
     $router->delete('/api/config/accounting-periods/:id', [AccountingController::class, 'deleteAccountingPeriod']);
 
+
     // =========================================================================
     // 11. Cooperative 
     // =========================================================================
@@ -272,6 +273,8 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->post('/api/config/coop/create', [CooperativeController::class, 'create']);
     $router->put('/api/config/coop/update/{id}', [CooperativeController::class, 'update']);
     $router->delete('/api/config/coop/delete/{id}', [CooperativeController::class, 'delete']);
+
+    $router->get('/api/coop/:id', [CooperativeController::class, 'show']);
 
     // =========================================================================
     // 11. Configuration Center
@@ -306,10 +309,10 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->delete('/api/config/savings-products/:id', [SavingsController::class, 'destroy']);
 
     // Feature Toggles
-    $router->get('/api/feature-toggles', [FeatureToggleController::class, 'index']);
-    $router->get('/api/config/feature-toggles', [FeatureToggleController::class, 'index']);
-    $router->post('/api/feature-toggles', [FeatureToggleController::class, 'update']);
-    $router->post('/api/config/feature-toggles/toggle', [FeatureToggleController::class, 'update']);
+    $router->get('/api/feature-toggles', [ConfigController::class, 'featureToggles']);
+    $router->get('/api/config/feature-toggles', [ConfigController::class, 'featureToggles']);
+    $router->post('/api/feature-toggles', [ConfigController::class, 'updateToggle']);
+    $router->post('/api/config/feature-toggles/toggle', [ConfigController::class, 'updateToggle']);
 
     // System Settings
     $router->get('/api/system-settings', [ConfigController::class, 'systemSettings']);

@@ -220,7 +220,6 @@ class LoanController extends BaseController
             $this->error('Loan payment processing failed: ' . $e->getMessage(), 500);
         }
     }
-
     /**
      * PUT /api/loans/payments/:id
      */

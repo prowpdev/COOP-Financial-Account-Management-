@@ -158,10 +158,13 @@ class UserController extends BaseController
         if ($this->users->emailInUse($email, $id)) {
             $this->error('That email address is already assigned to another user.', 409);
         }
-
+        // print_r($input);
         $user = $this->users->update($id, [
             'full_name' => $fullName,
             'email' => $email,
+            'phone' => trim((string)($input['phone'] ?? '')),
+            'address' => trim((string)($input['address'] ?? '')),
+            'bio' => trim((string)($input['bio'] ?? '')),
             'cooperative_id' => $cooperativeId,
             'updated_by' => $id,
         ]);
