@@ -17,7 +17,8 @@ import {
   ArrowUpRight,
   DollarSign,
   Activity,
-  Scale
+  Scale,
+  Pencil
 } from 'lucide-react';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { AccountLedgerReport } from '../reports/AccountLedgerReport';
@@ -71,10 +72,28 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
   const [isLoading, setIsLoading] = useState(true);
   const [isCreatingJV, setIsCreatingJV] = useState(false);
+  const [isSubmittingJV, setIsSubmittingJV] = useState(false);
+  const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
+  const [editingVoucherNumber, setEditingVoucherNumber] = useState<string | null>(null);
   const [voucherTypeToCreate, setVoucherTypeToCreate] = useState<'JV' | 'OR' | 'CD'>('JV');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<AccountingTabKey>(initialViewMode || 'overview');
+
+  const canEditJournals = useMemo(() => {
+    const roleIdLower = (currentUser?.role_id || '').toLowerCase();
+    const roleNameLower = (currentUser?.role_name || '').toLowerCase();
+    return Boolean(
+      currentUser?.is_super_admin ||
+      roleIdLower === 'role_admin' ||
+      roleIdLower === 'role_superadmin' ||
+      roleIdLower === 'admin' ||
+      roleIdLower === 'superadmin' ||
+      roleNameLower.includes('admin') ||
+      currentUser?.role_permissions?.includes('journal.edit') ||
+      currentUser?.role_permissions?.includes('all')
+    );
+  }, [currentUser]);
 
   useEffect(() => {
     setViewMode(initialViewMode || 'overview');
@@ -143,16 +162,45 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     return list;
   }, [membersList]);
 
+  const formatAccountingInput = (val: number): string => {
+    const num = Number(val) || 0;
+    if (num <= 0) return '';
+    return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const formatPeso = (val: number): string =>
+    `₱${(Number(val) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const parseTypingAmount = (raw: string): { text: string; num: number } => {
+    const stripped = raw.replace(/[^0-9.]/g, '');
+    if (!stripped) return { text: '', num: 0 };
+
+    const dotIdx = stripped.indexOf('.');
+    let intPartRaw = dotIdx >= 0 ? stripped.slice(0, dotIdx) : stripped;
+    const decPartRaw = dotIdx >= 0 ? stripped.slice(dotIdx + 1).replace(/\./g, '').slice(0, 2) : '';
+
+    intPartRaw = intPartRaw.replace(/^0+(?=\d)/, '');
+    if (dotIdx >= 0 && intPartRaw === '') {
+      intPartRaw = '0';
+    }
+
+    const formattedInt = intPartRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const text = dotIdx >= 0 ? `${formattedInt}.${decPartRaw}` : formattedInt;
+    const num = Number((parseFloat(`${intPartRaw || '0'}${dotIdx >= 0 ? '.' + decPartRaw : ''}`) || 0).toFixed(2));
+    return { text, num };
+  };
+
   const [jvForm, setJvForm] = useState({
     posting_date: new Date().toISOString().split('T')[0],
     branch_id: selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar'),
     description: '',
     member_id: '',
     reference_id: '',
+    reference_type: '',
     voucher_type: 'JV' as 'JV' | 'OR' | 'CD',
     lines: [
-      { account_id: 'acc_5110', debit: 1500, credit: 0, subsidiary_type: '' as any, subsidiary_id: '' as any },
-      { account_id: 'acc_1110', debit: 0, credit: 1500, subsidiary_type: '' as any, subsidiary_id: '' as any }
+      { account_id: 'acc_5110', debit: 1500, credit: 0, debitText: '1,500.00', creditText: '', subsidiary_type: '' as any, subsidiary_id: '' as any },
+      { account_id: 'acc_1110', debit: 0, credit: 1500, debitText: '', creditText: '1,500.00', subsidiary_type: '' as any, subsidiary_id: '' as any }
     ]
   });
 
@@ -368,6 +416,8 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
         lines.push({
           id: `${j.id}_${l.id || idx}`,
+          journal_entry_id: j.id,
+          status: j.status,
           voucher_number: j.voucher_number,
           reference_id: (j as any).reference_id || (l as any).reference_id || j.voucher_number || '-',
           posting_date: j.posting_date,
@@ -482,13 +532,24 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const handleAddLine = () => {
     setJvForm(prev => ({
       ...prev,
-      lines: [...prev.lines, { account_id: accounts[0]?.id || 'acc_1110', debit: 0, credit: 0, subsidiary_type: '' as any, subsidiary_id: '' as any }]
+      lines: [
+        ...prev.lines,
+        {
+          account_id: accounts[0]?.id || 'acc_1110',
+          debit: 0,
+          credit: 0,
+          debitText: '',
+          creditText: '',
+          subsidiary_type: '' as any,
+          subsidiary_id: '' as any
+        }
+      ]
     }));
   };
 
   const handleRemoveLine = (index: number) => {
     if (jvForm.lines.length <= 2) {
-      alert('A journal entry must have at least 2 balanced debit and credit lines.');
+      setErrorMsg('A journal entry must have at least 2 balanced debit and credit lines.');
       return;
     }
     setJvForm(prev => ({
@@ -497,31 +558,147 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     }));
   };
 
+  const handleLineAmountChange = (
+    index: number,
+    field: 'debit' | 'credit',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.target;
+    const rawValue = inputEl.value;
+    const selectionStart = inputEl.selectionStart ?? rawValue.length;
+    const distFromRight = rawValue.length - selectionStart;
+
+    const { text, num } = parseTypingAmount(rawValue);
+
+    setJvForm(prev => {
+      const nextLines = prev.lines.map((line, i) => {
+        if (i !== index) return line;
+        if (field === 'debit') {
+          return {
+            ...line,
+            debit: num,
+            debitText: text,
+            ...(num > 0 ? { credit: 0, creditText: '' } : {})
+          };
+        }
+        return {
+          ...line,
+          credit: num,
+          creditText: text,
+          ...(num > 0 ? { debit: 0, debitText: '' } : {})
+        };
+      });
+      return { ...prev, lines: nextLines };
+    });
+
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const nextPos = Math.max(0, text.length - distFromRight);
+        try {
+          inputEl.setSelectionRange(nextPos, nextPos);
+        } catch {
+          // Ignore selection errors if input lost focus
+        }
+      });
+    }
+  };
+
+  const handleLineAmountBlur = (index: number, field: 'debit' | 'credit') => {
+    setJvForm(prev => ({
+      ...prev,
+      lines: prev.lines.map((line, i) => {
+        if (i !== index) return line;
+        if (field === 'debit') {
+          return { ...line, debitText: formatAccountingInput(line.debit) };
+        }
+        return { ...line, creditText: formatAccountingInput(line.credit) };
+      })
+    }));
+  };
+
   const totalDebit = Number(jvForm.lines.reduce((sum, l) => sum + (Number(l.debit) || 0), 0).toFixed(2));
   const totalCredit = Number(jvForm.lines.reduce((sum, l) => sum + (Number(l.credit) || 0), 0).toFixed(2));
-  const isBalanced = Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
+  const balanceDiff = Number((totalDebit - totalCredit).toFixed(2));
+  const remainingAmount = Math.abs(balanceDiff);
+  const remainingSide: 'Debit' | 'Credit' | null =
+    balanceDiff > 0 ? 'Credit' : balanceDiff < 0 ? 'Debit' : null;
+  const isBalanced = Math.abs(balanceDiff) < 0.01 && totalDebit > 0;
+
+  const handleApplyRemainingBalance = () => {
+    if (!remainingSide || remainingAmount <= 0) return;
+    setJvForm(prev => {
+      const emptyIdx = prev.lines.findIndex(l => (Number(l.debit) || 0) === 0 && (Number(l.credit) || 0) === 0);
+      const formatted = formatAccountingInput(remainingAmount);
+      if (emptyIdx >= 0) {
+        return {
+          ...prev,
+          lines: prev.lines.map((line, idx) =>
+            idx !== emptyIdx
+              ? line
+              : {
+                  ...line,
+                  debit: remainingSide === 'Debit' ? remainingAmount : 0,
+                  debitText: remainingSide === 'Debit' ? formatted : '',
+                  credit: remainingSide === 'Credit' ? remainingAmount : 0,
+                  creditText: remainingSide === 'Credit' ? formatted : ''
+                }
+          )
+        };
+      }
+      return {
+        ...prev,
+        lines: [
+          ...prev.lines,
+          {
+            account_id: accounts[0]?.id || 'acc_1110',
+            debit: remainingSide === 'Debit' ? remainingAmount : 0,
+            credit: remainingSide === 'Credit' ? remainingAmount : 0,
+            debitText: remainingSide === 'Debit' ? formatted : '',
+            creditText: remainingSide === 'Credit' ? formatted : '',
+            subsidiary_type: '' as any,
+            subsidiary_id: '' as any
+          }
+        ]
+      };
+    });
+  };
+
+  const detectVoucherType = (entry: JournalEntry): 'JV' | 'OR' | 'CD' => {
+    const vType = (entry.voucher_type || '').toUpperCase();
+    const vNum = (entry.voucher_number || '').toUpperCase();
+    const refType = (entry.reference_type || '').toUpperCase();
+    if (vType === 'OR' || vType === 'CRJ' || vNum.includes('-OR-') || vNum.startsWith('OR') || refType === 'CASH_RECEIPT') {
+      return 'OR';
+    }
+    if (vType === 'CD' || vType === 'CDJ' || vNum.includes('-CD-') || vNum.startsWith('CD') || refType === 'CASH_DISBURSEMENT') {
+      return 'CD';
+    }
+    return 'JV';
+  };
 
   const openCreateModal = (type: 'JV' | 'OR' | 'CD') => {
     setErrorMsg(null);
+    setEditingJournalId(null);
+    setEditingVoucherNumber(null);
     setVoucherTypeToCreate(type);
-    
+
     let defaultDesc = '';
     let defaultLines = [
-      { account_id: 'acc_5110', debit: 1500, credit: 0, subsidiary_type: '' as any, subsidiary_id: '' as any },
-      { account_id: 'acc_1110', debit: 0, credit: 1500, subsidiary_type: '' as any, subsidiary_id: '' as any }
+      { account_id: 'acc_5110', debit: 1500, credit: 0, debitText: '1,500.00', creditText: '', subsidiary_type: '' as any, subsidiary_id: '' as any },
+      { account_id: 'acc_1110', debit: 0, credit: 1500, debitText: '', creditText: '1,500.00', subsidiary_type: '' as any, subsidiary_id: '' as any }
     ];
 
     if (type === 'OR') {
       defaultDesc = 'Cash collection / Member fee deposit';
       defaultLines = [
-        { account_id: 'acc_1110', debit: 1000, credit: 0, subsidiary_type: 'Cash' as any, subsidiary_id: 'cash_01' as any },
-        { account_id: 'acc_4210', debit: 0, credit: 1000, subsidiary_type: '' as any, subsidiary_id: '' as any }
+        { account_id: 'acc_1110', debit: 1000, credit: 0, debitText: '1,000.00', creditText: '', subsidiary_type: 'Cash' as any, subsidiary_id: 'cash_01' as any },
+        { account_id: 'acc_4210', debit: 0, credit: 1000, debitText: '', creditText: '1,000.00', subsidiary_type: '' as any, subsidiary_id: '' as any }
       ];
     } else if (type === 'CD') {
       defaultDesc = 'Disbursement for branch operational supplies';
       defaultLines = [
-        { account_id: 'acc_5220', debit: 2500, credit: 0, subsidiary_type: '' as any, subsidiary_id: '' as any },
-        { account_id: 'acc_1110', debit: 0, credit: 2500, subsidiary_type: 'Cash' as any, subsidiary_id: 'cash_01' as any }
+        { account_id: 'acc_5220', debit: 2500, credit: 0, debitText: '2,500.00', creditText: '', subsidiary_type: '' as any, subsidiary_id: '' as any },
+        { account_id: 'acc_1110', debit: 0, credit: 2500, debitText: '', creditText: '2,500.00', subsidiary_type: 'Cash' as any, subsidiary_id: 'cash_01' as any }
       ];
     }
 
@@ -530,39 +707,138 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       branch_id: selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar'),
       description: defaultDesc,
       member_id: '',
+      reference_id: '',
+      reference_type: '',
       voucher_type: type,
       lines: defaultLines
     });
     setIsCreatingJV(true);
   };
 
-  const handlePostJV = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    if (!isBalanced) {
-      setErrorMsg(`Debit (₱${totalDebit}) must equal Credit (₱${totalCredit}). The voucher must balance.`);
+  const openEditModal = (entry: JournalEntry) => {
+    if (!canEditJournals) {
+      setErrorMsg('Only administrators are permitted to edit journal entries.');
+      return;
+    }
+    if (String(entry.status || '').toLowerCase() === 'reversed') {
+      setErrorMsg(`Journal voucher ${entry.voucher_number} has been reversed and cannot be edited.`);
       return;
     }
 
-    try {
-      const res = await api.createManualJournal({
-        ...jvForm,
-        voucher_type: voucherTypeToCreate,
-        performed_by: currentUser.name
+    setErrorMsg(null);
+    const detectedType = detectVoucherType(entry);
+    setVoucherTypeToCreate(detectedType);
+    setEditingJournalId(entry.id);
+    setEditingVoucherNumber(entry.voucher_number || entry.id);
+
+    const existingLines = Array.isArray(entry.lines) ? entry.lines : [];
+    const mappedLines = existingLines.map(l => {
+      const debit = Number((Number(l.debit) || 0).toFixed(2));
+      const credit = Number((Number(l.credit) || 0).toFixed(2));
+      return {
+        account_id: l.account_id || accounts[0]?.id || 'acc_1110',
+        debit,
+        credit,
+        debitText: formatAccountingInput(debit),
+        creditText: formatAccountingInput(credit),
+        subsidiary_type: (l.subsidiary_type || '') as any,
+        subsidiary_id: (l.subsidiary_id || '') as any
+      };
+    });
+
+    while (mappedLines.length < 2) {
+      mappedLines.push({
+        account_id: accounts[0]?.id || 'acc_1110',
+        debit: 0,
+        credit: 0,
+        debitText: '',
+        creditText: '',
+        subsidiary_type: '' as any,
+        subsidiary_id: '' as any
       });
-      setIsCreatingJV(false);
+    }
+
+    const fallbackMemberId =
+      entry.member_id ||
+      existingLines.find(l => l.subsidiary_type === 'Member' && l.subsidiary_id)?.subsidiary_id ||
+      '';
+
+    setJvForm({
+      posting_date: (entry.posting_date || new Date().toISOString().split('T')[0]).slice(0, 10),
+      branch_id: entry.branch_id || (selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar')),
+      description: entry.description || '',
+      member_id: fallbackMemberId,
+      reference_id: (entry as any).reference_id || '',
+      reference_type: entry.reference_type || '',
+      voucher_type: detectedType,
+      lines: mappedLines
+    });
+    setIsCreatingJV(true);
+  };
+
+  const handlePostJV = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingJV) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!jvForm.description.trim()) {
+      setErrorMsg('Transaction particulars & description cannot be empty.');
+      return;
+    }
+
+    if (!isBalanced) {
+      setErrorMsg(
+        `Debit (${formatPeso(totalDebit)}) must equal Credit (${formatPeso(totalCredit)}). Remaining ${remainingSide || 'variance'}: ${formatPeso(remainingAmount)}.`
+      );
+      return;
+    }
+
+    const sanitizedLines = jvForm.lines.map(l => ({
+      account_id: l.account_id,
+      debit: Number((Number(l.debit) || 0).toFixed(2)),
+      credit: Number((Number(l.credit) || 0).toFixed(2)),
+      subsidiary_type: l.subsidiary_type || undefined,
+      subsidiary_id: l.subsidiary_id || undefined
+    }));
+
+    setIsSubmittingJV(true);
+    try {
+      const payload = {
+        posting_date: jvForm.posting_date,
+        branch_id: jvForm.branch_id,
+        description: jvForm.description.trim(),
+        member_id: jvForm.member_id || undefined,
+        reference_id: jvForm.reference_id?.trim() || undefined,
+        reference_type: jvForm.reference_type || undefined,
+        voucher_type: voucherTypeToCreate,
+        lines: sanitizedLines,
+        performed_by: currentUser.name
+      };
+
       const label =
         voucherTypeToCreate === 'OR' ? 'Cash Receipt (OR)' :
         voucherTypeToCreate === 'CD' ? 'Cash Disbursement (CDV)' : 'General Journal Voucher (JV)';
-      setSuccessMsg(`${label} ${res.data.voucher_number} posted successfully to the General Ledger.`);
+
+      if (editingJournalId) {
+        const res = await api.updateJournal(editingJournalId, payload);
+        setIsCreatingJV(false);
+        setEditingJournalId(null);
+        setEditingVoucherNumber(null);
+        setSuccessMsg(`${label} ${res.data?.voucher_number || editingVoucherNumber} updated successfully.`);
+      } else {
+        const res = await api.createManualJournal(payload);
+        setIsCreatingJV(false);
+        setSuccessMsg(`${label} ${res.data.voucher_number} posted successfully to the General Ledger.`);
+      }
+
       setTimeout(() => setSuccessMsg(null), 5000);
       loadJournals();
       window.dispatchEvent(new CustomEvent('coop:data-changed'));
-      openCreateModal('JV')
     } catch (err: any) {
-      setErrorMsg(err.message || 'Error posting journal entry');
+      setErrorMsg(err.message || (editingJournalId ? 'Error updating journal entry' : 'Error posting journal entry'));
+    } finally {
+      setIsSubmittingJV(false);
     }
   };
 
@@ -796,24 +1072,49 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       {/* Manual Entry Modal (General Journal / Cash Receipt / Cash Disbursement) */}
       {isCreatingJV && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white flex items-center space-x-2">
                   <span>
-                    {voucherTypeToCreate === 'OR' && 'Record Cash Receipt (Official Receipt)'}
-                    {voucherTypeToCreate === 'CD' && 'Record Cash Disbursement Voucher (CDV)'}
-                    {voucherTypeToCreate === 'JV' && 'Create Balanced General Journal Voucher (JV)'}
+                    {editingJournalId ? (
+                      <>
+                        {voucherTypeToCreate === 'OR' && 'Edit Cash Receipt (Official Receipt)'}
+                        {voucherTypeToCreate === 'CD' && 'Edit Cash Disbursement Voucher (CDV)'}
+                        {voucherTypeToCreate === 'JV' && 'Edit General Journal Voucher (JV)'}
+                      </>
+                    ) : (
+                      <>
+                        {voucherTypeToCreate === 'OR' && 'Record Cash Receipt (Official Receipt)'}
+                        {voucherTypeToCreate === 'CD' && 'Record Cash Disbursement Voucher (CDV)'}
+                        {voucherTypeToCreate === 'JV' && 'Create Balanced General Journal Voucher (JV)'}
+                      </>
+                    )}
                   </span>
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                    {voucherTypeToCreate}
+                    {editingVoucherNumber || voucherTypeToCreate}
                   </span>
+                  {editingJournalId && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                      Admin Edit Mode
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Strict double-entry balance enforced. Automatic posting to General Ledger and designated journal book.
+                  {editingJournalId
+                    ? 'Update particulars, reference, posting date, or balanced debit/credit line allocations.'
+                    : 'Strict double-entry balance enforced. Automatic posting to General Ledger and designated journal book.'}
                 </p>
               </div>
-              <button onClick={() => setIsCreatingJV(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCreatingJV(false);
+                  setEditingJournalId(null);
+                  setEditingVoucherNumber(null);
+                }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -867,7 +1168,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                     <label className="text-xs text-slate-300 font-medium">
                       Member / Payee / Payor <span className="text-slate-500 font-normal">(Optional — links to member statement)</span>
                     </label>
-                    {jvForm.member_id && (
+                    {jvForm.member_id && !editingJournalId && (
                       <button
                         type="button"
                         onClick={() => {
@@ -877,9 +1178,9 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                             ...prev,
                             description: `${name} paid membership and share capital`,
                             lines: [
-                              { account_id: 'acc_1110', debit: 1500, credit: 0, subsidiary_type: 'Cash', subsidiary_id: 'cash_01' },
-                              { account_id: 'acc_4210', debit: 0, credit: 500, subsidiary_type: 'Member', subsidiary_id: prev.member_id },
-                              { account_id: 'acc_3110', debit: 0, credit: 1000, subsidiary_type: 'Member', subsidiary_id: prev.member_id }
+                              { account_id: 'acc_1110', debit: 1500, credit: 0, debitText: '1,500.00', creditText: '', subsidiary_type: 'Cash', subsidiary_id: 'cash_01' },
+                              { account_id: 'acc_4210', debit: 0, credit: 500, debitText: '', creditText: '500.00', subsidiary_type: 'Member', subsidiary_id: prev.member_id },
+                              { account_id: 'acc_3110', debit: 0, credit: 1000, debitText: '', creditText: '1,000.00', subsidiary_type: 'Member', subsidiary_id: prev.member_id }
                             ]
                           }));
                         }}
@@ -897,7 +1198,10 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                       setJvForm(prev => ({
                         ...prev,
                         member_id: mId,
-                        description: mId ? `${m?.first_name} ${m?.last_name} transaction` : prev.description
+                        description:
+                          !editingJournalId && !prev.description.trim() && mId
+                            ? `${m?.first_name} ${m?.last_name} transaction`
+                            : prev.description
                       }));
                     }}
                     placeholder="Search member name or ID..."
@@ -947,9 +1251,16 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                   </button>
                 </div>
 
+                <div className="hidden sm:flex items-center space-x-2 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="flex-1">GL Account Title</div>
+                  <div className="w-36 text-right pr-2 text-emerald-400">Debit (₱)</div>
+                  <div className="w-36 text-right pr-2 text-blue-400">Credit (₱)</div>
+                  <div className="w-6" />
+                </div>
+
                 <div className="space-y-2">
                   {jvForm.lines.map((line, idx) => (
-                    <div key={idx} className="flex items-center space-x-2 bg-slate-800/80 p-2 rounded-xl border border-slate-700">
+                    <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2 bg-slate-800/80 p-2 rounded-xl border border-slate-700">
                       <div className="flex-1 min-w-[200px]">
                         <SearchableSelect
                           options={accountOptions}
@@ -965,52 +1276,128 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                           minOptionsForSearch={6}
                         />
                       </div>
-                      <input
-                        type="number"
-                        placeholder="Debit"
-                        value={line.debit || ''}
-                        onChange={e => {
-                          const copy = [...jvForm.lines];
-                          copy[idx].debit = parseFloat(e.target.value) || 0;
-                          setJvForm({ ...jvForm, lines: copy });
-                        }}
-                        className="w-28 bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white text-right"
-                      />
-                      <input
-                        type="number"
-                        placeholder="Credit"
-                        value={line.credit || ''}
-                        onChange={e => {
-                          const copy = [...jvForm.lines];
-                          copy[idx].credit = parseFloat(e.target.value) || 0;
-                          setJvForm({ ...jvForm, lines: copy });
-                        }}
-                        className="w-28 bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white text-right"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveLine(idx)}
-                        className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center space-x-2">
+                        <div className="relative w-36">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-mono text-emerald-400/80">
+                            ₱
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Line ${idx + 1} Debit`}
+                            placeholder="0.00"
+                            value={line.debitText}
+                            onChange={e => handleLineAmountChange(idx, 'debit', e)}
+                            onBlur={() => handleLineAmountBlur(idx, 'debit')}
+                            onKeyDown={e => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-6 pr-2.5 py-1.5 text-xs text-white text-right font-mono tabular-nums focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                        <div className="relative w-36">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-mono text-blue-400/80">
+                            ₱
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Line ${idx + 1} Credit`}
+                            placeholder="0.00"
+                            value={line.creditText}
+                            onChange={e => handleLineAmountChange(idx, 'credit', e)}
+                            onBlur={() => handleLineAmountBlur(idx, 'credit')}
+                            onKeyDown={e => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-6 pr-2.5 py-1.5 text-xs text-white text-right font-mono tabular-nums focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLine(idx)}
+                          title="Remove accounting line"
+                          className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                {/* Balances summary */}
-                <div className="flex items-center justify-between p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs">
-                  <div>
-                    Total Debit: <strong className="text-emerald-400 font-mono">₱{totalDebit.toLocaleString()}</strong>
+                {/* Balances summary & Remaining Balance Hint */}
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      Total Debit:{' '}
+                      <strong className="text-emerald-400 font-mono tabular-nums">
+                        {formatPeso(totalDebit)}
+                      </strong>
+                    </div>
+                    <div>
+                      Total Credit:{' '}
+                      <strong className="text-blue-400 font-mono tabular-nums">
+                        {formatPeso(totalCredit)}
+                      </strong>
+                    </div>
+                    <div>
+                      Remaining Balance:{' '}
+                      <strong
+                        className={`font-mono tabular-nums ${
+                          isBalanced
+                            ? 'text-emerald-400 font-bold'
+                            : remainingAmount > 0
+                            ? 'text-amber-400 font-bold'
+                            : 'text-slate-400 font-semibold'
+                        }`}
+                      >
+                        {formatPeso(remainingAmount)}
+                      </strong>
+                    </div>
+                    <div>
+                      Balance Status:{' '}
+                      <strong className={isBalanced ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                        {isBalanced ? '✓ EQUAL & BALANCED' : '⚠ UNBALANCED'}
+                      </strong>
+                    </div>
                   </div>
-                  <div>
-                    Total Credit: <strong className="text-blue-400 font-mono">₱{totalCredit.toLocaleString()}</strong>
-                  </div>
-                  <div>
-                    Balance Status:{' '}
-                    <strong className={isBalanced ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                      {isBalanced ? '✓ EQUAL & BALANCED' : '⚠ UNBALANCED'}
-                    </strong>
+
+                  {/* Actionable Remaining Balance Hint Strip */}
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-[11px] font-medium ${
+                      isBalanced
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : remainingSide
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2">
+                      {isBalanced ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                      )}
+                      <span>
+                        {isBalanced
+                          ? 'Double-entry balanced: Debits equal Credits (₱0.00 remaining).'
+                          : remainingSide === 'Credit'
+                          ? `Remaining balance hint: Add ${formatPeso(remainingAmount)} to Credit to balance this voucher.`
+                          : remainingSide === 'Debit'
+                          ? `Remaining balance hint: Add ${formatPeso(remainingAmount)} to Debit to balance this voucher.`
+                          : 'Enter Debit and Credit amounts above to balance this voucher.'}
+                      </span>
+                    </div>
+                    {!isBalanced && remainingSide && remainingAmount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleApplyRemainingBalance}
+                        className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold transition cursor-pointer shrink-0"
+                      >
+                        Auto-fill {remainingSide} {formatPeso(remainingAmount)}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1018,7 +1405,11 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
               <div className="flex justify-end space-x-2 pt-3 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setIsCreatingJV(false)}
+                  onClick={() => {
+                    setIsCreatingJV(false);
+                    setEditingJournalId(null);
+                    setEditingVoucherNumber(null);
+                  }}
                   className="px-4 py-2 bg-slate-800 text-slate-300 text-xs rounded-xl cursor-pointer"
                 >
                   Cancel
@@ -1026,10 +1417,16 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                 <button
                   id="btn-post-journal-voucher"
                   type="submit"
-                  disabled={!isBalanced}
+                  disabled={!isBalanced || isSubmittingJV}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold rounded-xl cursor-pointer shadow"
                 >
-                  Post to Cooperative Ledger
+                  {isSubmittingJV
+                    ? editingJournalId
+                      ? 'Saving Changes...'
+                      : 'Posting...'
+                    : editingJournalId
+                    ? 'Save Journal Changes'
+                    : 'Post to Cooperative Ledger'}
                 </button>
               </div>
             </form>
@@ -1068,6 +1465,14 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           exportFileName="general_ledger_cda"
           data={flattenedLedgerLines}
           columns={generalLedgerCols}
+          onRowEdit={
+            canEditJournals
+              ? (row: any) => {
+                  const parent = journals.find(j => j.id === row.journal_entry_id);
+                  if (parent) openEditModal(parent);
+                }
+              : undefined
+          }
           defaultSortKey="posting_date"
           defaultSortDir="desc"
         />
@@ -1080,6 +1485,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           exportFileName="general_journal_cda"
           data={enrichedJournals}
           columns={generalJournalCols}
+          onRowEdit={canEditJournals ? (item) => openEditModal(item) : undefined}
           defaultSortKey="posting_date"
           defaultSortDir="desc"
         />
@@ -1093,6 +1499,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           selectedBranch={selectedBranch}
           onSelectBranch={handleBranchChange}
           onNewReceipt={() => openCreateModal('OR')}
+          onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
         />
       )}
 
@@ -1104,6 +1511,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           selectedBranch={selectedBranch}
           onSelectBranch={handleBranchChange}
           onNewDisbursement={() => openCreateModal('CD')}
+          onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
         />
       )}
 
@@ -1120,7 +1528,8 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
               const vType = (j.voucher_type || '').toUpperCase();
               const isOR = vType === 'OR' || vNum.includes('-OR-') || vNum.startsWith('OR');
               const isCD = vType === 'CD' || vNum.includes('-CD-') || vNum.startsWith('CD');
-              
+              const isReversed = String(j.status || '').toLowerCase() === 'reversed';
+
               const borderBadge =
                 isOR ? 'border-emerald-500/40 bg-emerald-950/20' :
                 isCD ? 'border-amber-500/40 bg-amber-950/20' : 'border-blue-500/30 bg-slate-900';
@@ -1131,7 +1540,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
               return (
                 <div key={j.id} className={`rounded-2xl p-5 border shadow-sm space-y-3 ${borderBadge}`}>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center space-x-2">
                       <span className="font-mono font-bold text-sm text-emerald-400">{j.voucher_number}</span>
                       <span className={`text-[10px] px-2 py-0.5 rounded font-semibold uppercase ${
@@ -1148,6 +1557,17 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                       <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold">
                         {j.status}
                       </span>
+                      {canEditJournals && !isReversed && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(j)}
+                          className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-600 hover:text-white text-[11px] font-semibold transition cursor-pointer"
+                          title="Edit journal voucher"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

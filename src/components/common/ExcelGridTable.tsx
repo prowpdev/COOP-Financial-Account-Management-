@@ -51,6 +51,7 @@ export interface ExcelGridTableProps<T> {
   exportFileName?: string;
   getRowId?: (item: T, index: number) => string;
   onRowClick?: (item: T) => void;
+  onRowEdit?: (item: T) => void;
   onRowDelete?: (item: T) => Promise<void> | void;
   onCellEdit?: (item: T, columnKey: string, newValue: any) => Promise<void> | void;
   defaultSortKey?: string;
@@ -73,6 +74,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
   exportFileName = 'coopflex_export',
   getRowId = (item, idx) => item.id || `row_${idx}`,
   onRowClick,
+  onRowEdit,
   onRowDelete,
   onCellEdit,
   defaultSortKey,
@@ -761,8 +763,8 @@ export function ExcelGridTable<T extends Record<string, any>>({
                   </th>
                 );
               })}
-              {onRowDelete && (
-                <th className="py-2.5 px-3 text-xs font-bold tracking-wider text-slate-200">
+              {(onRowDelete || onRowEdit) && (
+                <th className="py-2.5 px-3 text-xs font-bold tracking-wider text-slate-200 text-center">
                   Actions
                 </th>
               )}
@@ -792,7 +794,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                     />
                   </th>
                 ))}
-                {onRowDelete && <th className="p-1" />}
+                {(onRowDelete || onRowEdit) && <th className="p-1" />}
               </tr>
             )}
           </thead>
@@ -802,7 +804,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
             {isLoading ? (
               <tr>
                 <td
-                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete ? 1 : 0)}
+                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit ? 1 : 0)}
                   className="py-16 text-center text-slate-400"
                 >
                   <div className="flex flex-col items-center justify-center space-y-2">
@@ -814,7 +816,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
             ) : processedData.length === 0 ? (
               <tr>
                 <td
-                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete ? 1 : 0)}
+                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit ? 1 : 0)}
                   className="py-16 text-center text-slate-400"
                 >
                   <div className="flex flex-col items-center justify-center space-y-1">
@@ -940,24 +942,44 @@ export function ExcelGridTable<T extends Record<string, any>>({
                         </td>
                       );
                     })}
-                    {onRowDelete && (
+                    {(onRowDelete || onRowEdit) && (
                       <td className={`${rowHeightClass} text-center`}>
-                        <button
-                          type="button"
-                          title="Delete record"
-                          aria-label="Delete record"
-                          onClick={async event => {
-                            event.stopPropagation();
-                            try {
-                              await onRowDelete(item);
-                            } catch (err: any) {
-                              showToast(`Failed to delete: ${err.message || err}`, 'error');
-                            }
-                          }}
-                          className="inline-flex items-center justify-center rounded p-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="inline-flex items-center justify-center space-x-1">
+                          {onRowEdit && (
+                            <button
+                              type="button"
+                              title="Edit record"
+                              aria-label="Edit record"
+                              disabled={String(item?.status || '').toLowerCase() === 'reversed'}
+                              onClick={event => {
+                                event.stopPropagation();
+                                onRowEdit(item);
+                              }}
+                              className="inline-flex items-center space-x-1 rounded-lg px-2 py-1 text-[11px] font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-600 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                          {onRowDelete && (
+                            <button
+                              type="button"
+                              title="Delete record"
+                              aria-label="Delete record"
+                              onClick={async event => {
+                                event.stopPropagation();
+                                try {
+                                  await onRowDelete(item);
+                                } catch (err: any) {
+                                  showToast(`Failed to delete: ${err.message || err}`, 'error');
+                                }
+                              }}
+                              className="inline-flex items-center justify-center rounded p-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

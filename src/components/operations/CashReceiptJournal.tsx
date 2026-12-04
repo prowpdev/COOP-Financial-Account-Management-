@@ -22,6 +22,7 @@ interface CashReceiptJournalProps {
   selectedBranch: string;
   onSelectBranch: (branchId: string) => void;
   onNewReceipt: () => void;
+  onEditJournal?: (entry: JournalEntry) => void;
 }
 
 export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
@@ -30,7 +31,8 @@ export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
   accounts,
   selectedBranch,
   onSelectBranch,
-  onNewReceipt
+  onNewReceipt,
+  onEditJournal
 }) => {
   const [dateFilter, setDateFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -314,6 +316,7 @@ export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
         columns={columns}
         defaultSortKey="posting_date"
         defaultSortDir="desc"
+        onRowEdit={onEditJournal}
       />
     </div>
   );

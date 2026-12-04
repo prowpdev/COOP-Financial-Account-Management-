@@ -148,6 +148,63 @@ class AccountingController extends BaseController
     }
 
     /**
+     * PUT /api/accounting/journals/:id
+     */
+    public function updateJournal(string $id): never
+    {
+        $user = $this->getCurrentUser();
+        $claims = $this->authClaims ?? [];
+
+        if (!$user || (isset($user['active']) && (int)$user['active'] === 0)) {
+            $this->error('Access denied. Valid active administrator account required.', 403);
+        }
+
+        $roleId = strtolower((string)($user['role_id'] ?? $claims['role_id'] ?? ''));
+        $roleName = strtolower((string)($user['role_name'] ?? ''));
+        $isAdmin = !empty($user['is_super_admin'])
+            || in_array($roleId, ['role_admin', 'role_superadmin', 'admin', 'superadmin'], true)
+            || str_contains($roleName, 'admin');
+
+        if (!$isAdmin && !empty($user['role_id'])) {
+            try {
+                $stmt = $this->db->prepare('SELECT permissions FROM user_roles WHERE id = ? LIMIT 1');
+                $stmt->execute([$user['role_id']]);
+                $role = $stmt->fetch(PDO::FETCH_ASSOC);
+                if ($role && !empty($role['permissions'])) {
+                    $perms = is_string($role['permissions']) ? json_decode($role['permissions'], true) : $role['permissions'];
+                    if (is_array($perms) && (in_array('journal.edit', $perms, true) || in_array('all', $perms, true))) {
+                        $isAdmin = true;
+                    }
+                }
+            } catch (\Throwable) {
+                // Keep strict authorization if role lookup fails
+            }
+        }
+
+        if (!$isAdmin) {
+            $this->error('Access denied. Only administrators can edit journal entries.', 403);
+        }
+
+        $input = $this->getRequestBody();
+        if (empty($input['lines']) || !is_array($input['lines'])) {
+            $this->error('Journal voucher lines are required.', 422);
+        }
+
+        $performedBy = (string)($user['full_name'] ?? $user['username'] ?? $input['performed_by'] ?? 'Administrator');
+
+        try {
+            $entry = $this->accounting->updateJournalEntry($id, $input, $performedBy);
+            $this->success($entry, 'Journal entry updated successfully.');
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            $this->error($e->getMessage(), 400);
+        } catch (\Throwable $e) {
+            $this->error('Failed to update journal entry: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
      * PUT /api/config/chart-of-accounts/:id
      */
     public function updateAccount(string $id): never

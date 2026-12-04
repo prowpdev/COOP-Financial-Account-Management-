@@ -442,6 +442,235 @@ class AccountingService
     }
 
     /**
+     * Admin: Update an existing balanced Journal Voucher (particulars, date, type, lines).
+     */
+    public function updateJournalEntry(string $id, array $data, ?string $performedBy = null): array
+    {
+        $lines = $data['lines'] ?? [];
+        if (!is_array($lines) || count($lines) < 2) {
+            throw new \InvalidArgumentException('Journal entry must contain at least two balanced lines.');
+        }
+
+        $description = trim((string)($data['description'] ?? ''));
+        if ($description === '') {
+            throw new \InvalidArgumentException('Transaction particulars and description are required.');
+        }
+
+        $totalDebit = 0.0;
+        $totalCredit = 0.0;
+        $normalizedLines = [];
+
+        foreach ($lines as $line) {
+            $accountId = trim((string)($line['account_id'] ?? ''));
+            if ($accountId === '') {
+                throw new \InvalidArgumentException('Every journal line must specify a GL account.');
+            }
+            $acc = $this->findAccount($accountId);
+            if (!$acc) {
+                throw new \InvalidArgumentException("Invalid GL account: {$accountId}.");
+            }
+            $debit = round((float)($line['debit'] ?? 0), 2);
+            $credit = round((float)($line['credit'] ?? 0), 2);
+            if ($debit < 0 || $credit < 0) {
+                throw new \InvalidArgumentException('Debit and credit amounts must be non-negative.');
+            }
+            if ($debit === 0.0 && $credit === 0.0) {
+                throw new \InvalidArgumentException('Each journal line must have a positive debit or credit amount.');
+            }
+            $totalDebit = round($totalDebit + $debit, 2);
+            $totalCredit = round($totalCredit + $credit, 2);
+            $normalizedLines[] = [
+                'account_id'      => $acc['id'],
+                'debit'           => $debit,
+                'credit'          => $credit,
+                'subsidiary_type' => $line['subsidiary_type'] ?? null,
+                'subsidiary_id'   => $line['subsidiary_id'] ?? null,
+            ];
+        }
+
+        if ($totalDebit <= 0 || abs($totalDebit - $totalCredit) >= 0.01) {
+            throw new \InvalidArgumentException(sprintf(
+                'Out of balance: Total debits (%.2f) must equal total credits (%.2f).',
+                $totalDebit,
+                $totalCredit
+            ));
+        }
+
+        $this->db->beginTransaction();
+
+        try {
+            $selectSql = "
+                SELECT *
+                FROM journal_entries
+                WHERE (id = :id OR voucher_number = :voucher_number)
+            ";
+            $selectParams = ['id' => $id, 'voucher_number' => $id];
+            BranchScope::appendCondition($selectSql, $selectParams, 'branch_id');
+            $stmt = $this->db->prepare($selectSql . ' LIMIT 1 FOR UPDATE');
+            $stmt->execute($selectParams);
+            $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$existing) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            if (strtolower((string)($existing['status'] ?? '')) === 'reversed') {
+                throw new \RuntimeException('Reversed journal entries cannot be edited.');
+            }
+
+            // Ensure existing posting period is not closed
+            if (!empty($existing['period_id'])) {
+                $pCheck = $this->db->prepare("SELECT name, status FROM accounting_periods WHERE id = ? LIMIT 1");
+                $pCheck->execute([$existing['period_id']]);
+                $oldPeriod = $pCheck->fetch(PDO::FETCH_ASSOC);
+                if ($oldPeriod && strcasecmp((string)$oldPeriod['status'], 'Closed') === 0) {
+                    throw new \RuntimeException("Accounting period \"{$oldPeriod['name']}\" is CLOSED and cannot be edited.");
+                }
+            }
+
+            $postingDate = trim((string)($data['posting_date'] ?? $existing['posting_date'] ?? date('Y-m-d')));
+            $periodId = $this->getAccountingPeriodId($postingDate);
+            $npCheck = $this->db->prepare("SELECT name, status FROM accounting_periods WHERE id = ? LIMIT 1");
+            $npCheck->execute([$periodId]);
+            $newPeriod = $npCheck->fetch(PDO::FETCH_ASSOC);
+            if ($newPeriod && strcasecmp((string)$newPeriod['status'], 'Closed') === 0) {
+                throw new \RuntimeException("Target accounting period \"{$newPeriod['name']}\" is CLOSED.");
+            }
+
+            $vType = strtoupper(trim((string)($data['voucher_type'] ?? $existing['voucher_type'] ?? 'JV')));
+            if ($vType === 'OR' || $vType === 'CRJ') {
+                $normalizedType = 'OR';
+                $defaultRefType = 'CASH_RECEIPT';
+            } elseif ($vType === 'CD' || $vType === 'CDJ') {
+                $normalizedType = 'CD';
+                $defaultRefType = 'CASH_DISBURSEMENT';
+            } else {
+                $normalizedType = 'JV';
+                $defaultRefType = 'MANUAL_JOURNAL';
+            }
+
+            $branchId = !empty($data['branch_id']) && $data['branch_id'] !== 'all'
+                ? (string)$data['branch_id']
+                : (string)$existing['branch_id'];
+
+            $referenceType = !empty($data['reference_type'])
+                ? (string)$data['reference_type']
+                : (!empty($data['voucher_type']) ? $defaultRefType : ($existing['reference_type'] ?? $defaultRefType));
+
+            $actor = $performedBy ?: ($data['performed_by'] ?? 'Administrator');
+
+            // Inspect columns dynamically to stay compatible across schema versions
+            $existingCols = [];
+            try {
+                $colStmt = $this->db->query("SHOW COLUMNS FROM `journal_entries`");
+                while ($col = $colStmt->fetch(PDO::FETCH_ASSOC)) {
+                    $existingCols[strtolower((string)$col['Field'])] = true;
+                }
+            } catch (\Throwable) {
+                $existingCols = [];
+            }
+
+            $setClauses = [
+                'branch_id = :branch_id',
+                'posting_date = :posting_date',
+                'reference_type = :reference_type',
+                'description = :description',
+                'total_debit = :total_debit',
+                'total_credit = :total_credit',
+                'period_id = :period_id'
+            ];
+            $updateParams = [
+                ':id'             => $existing['id'],
+                ':branch_id'      => $branchId,
+                ':posting_date'   => $postingDate,
+                ':reference_type' => $referenceType,
+                ':description'    => $description,
+                ':total_debit'    => $totalDebit,
+                ':total_credit'   => $totalCredit,
+                ':period_id'      => $periodId,
+            ];
+
+            if (isset($existingCols['voucher_type'])) {
+                $setClauses[] = 'voucher_type = :voucher_type';
+                $updateParams[':voucher_type'] = $normalizedType;
+            }
+            if (isset($existingCols['reference_id']) && array_key_exists('reference_id', $data)) {
+                $refId = trim((string)$data['reference_id']);
+                $setClauses[] = 'reference_id = :reference_id';
+                $updateParams[':reference_id'] = $refId !== '' ? $refId : ($existing['voucher_number'] ?? $existing['id']);
+            }
+            if (isset($existingCols['member_id']) && array_key_exists('member_id', $data)) {
+                $memId = trim((string)($data['member_id'] ?? ''));
+                $setClauses[] = 'member_id = :member_id';
+                $updateParams[':member_id'] = $memId !== '' ? $memId : null;
+            }
+            if (isset($existingCols['updated_by'])) {
+                $setClauses[] = 'updated_by = :updated_by';
+                $updateParams[':updated_by'] = $actor;
+            }
+            if (isset($existingCols['updated_at'])) {
+                $setClauses[] = 'updated_at = NOW()';
+            }
+
+            $updSql = 'UPDATE journal_entries SET ' . implode(', ', $setClauses) . ' WHERE id = :id';
+            $this->db->prepare($updSql)->execute($updateParams);
+
+            $delStmt = $this->db->prepare('DELETE FROM journal_lines WHERE journal_entry_id = ?');
+            $delStmt->execute([$existing['id']]);
+
+            $resolvedMemberId = !empty($data['member_id']) ? (string)$data['member_id'] : null;
+            $lineStmt = $this->db->prepare("
+                INSERT INTO journal_lines (
+                    id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ");
+
+            foreach ($normalizedLines as $line) {
+                $subType = $line['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
+                $subId = $line['subsidiary_id'] ?: $resolvedMemberId;
+                $lineStmt->execute([
+                    'jl_' . bin2hex(random_bytes(6)),
+                    $existing['id'],
+                    $line['account_id'],
+                    $line['debit'],
+                    $line['credit'],
+                    $subType,
+                    $subId
+                ]);
+            }
+
+            $this->audit->recordAuditTrail(
+                'journal_entries',
+                [
+                    'id'           => $existing['id'],
+                    'posting_date' => $existing['posting_date'],
+                    'description'  => $existing['description'],
+                    'total_debit'  => $existing['total_debit'],
+                    'total_credit' => $existing['total_credit'],
+                ],
+                [
+                    'id'           => $existing['id'],
+                    'posting_date' => $postingDate,
+                    'description'  => $description,
+                    'total_debit'  => $totalDebit,
+                    'total_credit' => $totalCredit,
+                ],
+                (string)$actor,
+                'Journal entry edited by administrator',
+                'ADJUSTMENT'
+            );
+
+            $this->db->commit();
+            return $this->findJournalEntry((string)$existing['id']) ?? [];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
  * Get the accounting period ID for a given transaction date.
     *
     * @param string $postingDate Date in YYYY-MM-DD format.

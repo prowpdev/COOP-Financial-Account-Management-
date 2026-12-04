@@ -6319,6 +6319,248 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
   res.json({ success: true, data: entry });
 });
 
+// Admin Feature: Edit / Update Existing Journal Entry (JV, OR, CDJ)
+router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req: Request, res: Response) => {
+  const authHeader = String(req.headers['authorization'] || '');
+  if (!authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length === 0) {
+    return res.status(401).json({ success: false, error: 'Authentication required to edit journal entries.' });
+  }
+
+  const reqUserId = String(req.headers['x-user-id'] || req.body.user_id || '').trim();
+  const users = db.getTable('users') || [];
+  const roles = db.getTable('user_roles') || [];
+  const actingUser = reqUserId ? users.find((u: any) => u.id === reqUserId) : null;
+
+  if (!actingUser || actingUser.active === false) {
+    return res.status(403).json({ success: false, error: 'Access denied. Valid active administrator account required.' });
+  }
+
+  const actingRole = roles.find((r: any) => r.id === actingUser.role_id);
+  const roleIdLower = String(actingUser.role_id || '').toLowerCase();
+  const roleNameLower = String(actingRole?.name || '').toLowerCase();
+  const permissions: string[] = Array.isArray(actingRole?.permissions) ? actingRole.permissions : [];
+  const isAdminUser =
+    Boolean(actingUser.is_super_admin) ||
+    roleIdLower === 'role_admin' ||
+    roleIdLower === 'role_superadmin' ||
+    roleIdLower === 'admin' ||
+    roleIdLower === 'superadmin' ||
+    roleNameLower.includes('admin') ||
+    permissions.includes('journal.edit') ||
+    permissions.includes('all');
+
+  if (!isAdminUser) {
+    return res.status(403).json({
+      success: false,
+      error: 'Access denied. Only administrators can edit journal entries.'
+    });
+  }
+
+  const targetId = String(req.params.id || '').trim();
+  const entries = db.getTable('journal_entries') || [];
+  const existing = entries.find((e: any) => e.id === targetId || e.voucher_number === targetId);
+  if (!existing) {
+    return res.status(404).json({ success: false, error: 'Journal entry not found.' });
+  }
+
+  if (String(existing.status || '').toLowerCase() === 'reversed') {
+    return res.status(400).json({ success: false, error: 'Reversed journal entries cannot be edited.' });
+  }
+
+  const {
+    posting_date,
+    branch_id,
+    description,
+    lines,
+    performed_by,
+    member_id,
+    member_name,
+    reference_type,
+    reference_id,
+    reference_no,
+    voucher_type
+  } = req.body;
+
+  const nextPostingDate = String(posting_date || existing.posting_date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextPostingDate)) {
+    return res.status(422).json({ success: false, error: 'Valid posting date (YYYY-MM-DD) is required.' });
+  }
+
+  const nextDescription = String(description ?? '').trim();
+  if (!nextDescription) {
+    return res.status(422).json({ success: false, error: 'Transaction particulars / description cannot be empty.' });
+  }
+
+  if (!Array.isArray(lines) || lines.length < 2) {
+    return res.status(422).json({ success: false, error: 'At least 2 balanced journal lines are required.' });
+  }
+
+  // Enforce open accounting period for both existing and new posting dates
+  const periods = db.getTable('accounting_periods') || [];
+  const existingPeriod = periods.find((p: any) => existing.posting_date >= p.start_date && existing.posting_date <= p.end_date);
+  if (existingPeriod && existingPeriod.status === 'Closed') {
+    return res.status(400).json({
+      success: false,
+      error: `Accounting period "${existingPeriod.name}" is CLOSED. Entries in closed periods cannot be edited.`
+    });
+  }
+  const targetPeriod = periods.find((p: any) => nextPostingDate >= p.start_date && nextPostingDate <= p.end_date);
+  if (targetPeriod && targetPeriod.status === 'Closed') {
+    return res.status(400).json({
+      success: false,
+      error: `Accounting period "${targetPeriod.name}" is CLOSED. Entries cannot be moved into a closed period.`
+    });
+  }
+
+  const accounts = db.getTable('chart_of_accounts') || [];
+  const normalizedLines: Array<{
+    account_id: string;
+    debit: number;
+    credit: number;
+    subsidiary_type: string | null;
+    subsidiary_id: string | null;
+  }> = [];
+
+  for (const line of lines) {
+    const accountId = String(line?.account_id || '').trim();
+    const matchedAcc = accounts.find((a: any) => a.id === accountId || a.account_code === accountId || a.code === accountId);
+    if (!matchedAcc) {
+      return res.status(422).json({ success: false, error: `Invalid GL account selected: ${accountId || 'empty'}.` });
+    }
+    const debit = Number((Number(line?.debit) || 0).toFixed(2));
+    const credit = Number((Number(line?.credit) || 0).toFixed(2));
+    if (debit < 0 || credit < 0) {
+      return res.status(422).json({ success: false, error: 'Debit and credit amounts must be non-negative.' });
+    }
+    if (debit === 0 && credit === 0) {
+      return res.status(422).json({ success: false, error: 'Each journal line must have a positive debit or credit amount.' });
+    }
+    normalizedLines.push({
+      account_id: matchedAcc.id,
+      debit,
+      credit,
+      subsidiary_type: line?.subsidiary_type || null,
+      subsidiary_id: line?.subsidiary_id || null
+    });
+  }
+
+  const totalDebit = Number(normalizedLines.reduce((sum, l) => sum + l.debit, 0).toFixed(2));
+  const totalCredit = Number(normalizedLines.reduce((sum, l) => sum + l.credit, 0).toFixed(2));
+
+  if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01) {
+    return res.status(422).json({
+      success: false,
+      error: `Debit (₱${totalDebit.toFixed(2)}) does not match Credit (₱${totalCredit.toFixed(2)}). Journal must be balanced.`
+    });
+  }
+
+  const resolvedMemberId = member_id !== undefined ? (member_id || null) : (existing.member_id || null);
+  let resolvedMemberName = member_name !== undefined ? (member_name || null) : (existing.member_name || null);
+  if (resolvedMemberId) {
+    const mem = (db.getTable('members') || []).find((m: any) => m.id === resolvedMemberId);
+    resolvedMemberName = mem ? `${mem.first_name} ${mem.last_name}` : resolvedMemberName;
+  } else {
+    resolvedMemberName = null;
+  }
+
+  const voucherPrefix =
+    voucher_type === 'CD' || voucher_type === 'CDJ' ? 'CD' :
+    voucher_type === 'OR' || voucher_type === 'CRJ' ? 'OR' :
+    voucher_type === 'JV' ? 'JV' :
+    (existing.voucher_type || 'JV');
+
+  const defaultRefType = voucherPrefix === 'OR' ? 'CASH_RECEIPT' :
+                         voucherPrefix === 'CD' ? 'CASH_DISBURSEMENT' : 'MANUAL_JOURNAL';
+
+  const nextBranchId = branch_id && branch_id !== 'all' ? branch_id : existing.branch_id;
+  const nextRefId = reference_id !== undefined
+    ? (String(reference_id).trim() || existing.voucher_number)
+    : (reference_no !== undefined ? (String(reference_no).trim() || existing.voucher_number) : existing.reference_id);
+  const nextRefType = reference_type || (voucher_type ? defaultRefType : existing.reference_type) || defaultRefType;
+  const actorName = String(actingUser.full_name || performed_by || actingUser.username || 'Administrator');
+  const nowIso = new Date().toISOString();
+
+  const oldLines = (db.getTable('journal_lines') || []).filter((l: any) => l.journal_entry_id === existing.id);
+  const oldSnapshot = {
+    posting_date: existing.posting_date,
+    description: existing.description,
+    reference_id: existing.reference_id,
+    total_debit: existing.total_debit,
+    total_credit: existing.total_credit,
+    lines_count: oldLines.length
+  };
+
+  const updatedEntry = {
+    ...existing,
+    voucher_type: voucherPrefix,
+    branch_id: nextBranchId,
+    posting_date: nextPostingDate,
+    reference_type: nextRefType,
+    reference_id: nextRefId,
+    member_id: resolvedMemberId,
+    member_name: resolvedMemberName,
+    description: nextDescription,
+    total_debit: totalDebit,
+    total_credit: totalCredit,
+    period_id: targetPeriod?.id || existing.period_id || 'period_current',
+    updated_by: actorName,
+    updated_at: nowIso
+  };
+
+  db.update('journal_entries', (e: any) => e.id === existing.id, () => updatedEntry);
+  db.delete('journal_lines', (l: any) => l.journal_entry_id === existing.id);
+
+  const insertedLines: any[] = [];
+  for (let i = 0; i < normalizedLines.length; i++) {
+    const l = normalizedLines[i];
+    const subType = l.subsidiary_type || (resolvedMemberId ? 'Member' : null);
+    const subId = l.subsidiary_id || (resolvedMemberId ? resolvedMemberId : null);
+    const acc = accounts.find((a: any) => a.id === l.account_id);
+    const createdLine = {
+      id: `jl_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 7)}`,
+      journal_entry_id: existing.id,
+      account_id: l.account_id,
+      debit: l.debit,
+      credit: l.credit,
+      subsidiary_type: subType,
+      subsidiary_id: subId
+    };
+    db.insert('journal_lines', createdLine);
+    insertedLines.push({
+      ...createdLine,
+      reference_id: nextRefId,
+      account_code: acc?.code || acc?.account_code || '',
+      account_name: acc?.name || 'Account'
+    });
+  }
+
+  db.recordAudit(
+    `Journal Entry Edited: ${existing.voucher_number}`,
+    oldSnapshot,
+    {
+      posting_date: nextPostingDate,
+      description: nextDescription,
+      reference_id: nextRefId,
+      total_debit: totalDebit,
+      total_credit: totalCredit,
+      lines_count: insertedLines.length
+    },
+    actorName,
+    `Administrator updated journal voucher ${existing.voucher_number}`,
+    nextBranchId,
+    actingUser.id
+  );
+
+  return res.json({
+    success: true,
+    message: `Journal voucher ${existing.voucher_number} updated successfully.`,
+    data: {
+      ...updatedEntry,
+      lines: insertedLines
+    }
+  });
+});
+
 // ==========================================
 // 19. DYNAMIC FINANCIAL REPORTS (Req 22, 23, Test 13)
 // ==========================================

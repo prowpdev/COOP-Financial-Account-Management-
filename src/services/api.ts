@@ -41,17 +41,25 @@ export function getApiBase() {
 
 export const API_BASE = activeApiBase;
 
-async function getAuthSessionContext(): Promise<{ token?: string; branchId?: string }> {
+async function getAuthSessionContext(): Promise<{ token?: string; branchId?: string; userId?: string; roleId?: string }> {
   if (typeof window === 'undefined') return {};
 
   const session = await loadAuthSession();
   return {
     token: session?.token || undefined,
-    branchId: session?.type === 'staff' ? session.user.branch_id || undefined : undefined
+    branchId: session?.type === 'staff' ? session.user.branch_id || undefined : undefined,
+    userId: session?.type === 'staff' ? session.user.id || undefined : undefined,
+    roleId: session?.type === 'staff' ? session.user.role_id || undefined : undefined
   };
 }
 
-function createRequestHeaders(headers: HeadersInit | undefined, token?: string, branchId?: string): Headers {
+function createRequestHeaders(
+  headers: HeadersInit | undefined,
+  token?: string,
+  branchId?: string,
+  userId?: string,
+  roleId?: string
+): Headers {
   const requestHeaders = new Headers(headers);
   if (!requestHeaders.has('Content-Type')) {
     requestHeaders.set('Content-Type', 'application/json');
@@ -63,6 +71,14 @@ function createRequestHeaders(headers: HeadersInit | undefined, token?: string, 
 
   if (branchId && !requestHeaders.has('x-branch-id')) {
     requestHeaders.set('x-branch-id', branchId);
+  }
+
+  if (userId && !requestHeaders.has('x-user-id')) {
+    requestHeaders.set('x-user-id', userId);
+  }
+
+  if (roleId && !requestHeaders.has('x-user-role')) {
+    requestHeaders.set('x-user-role', roleId);
   }
 
   return requestHeaders;
@@ -115,13 +131,13 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit, retri
   const targetUrl = `${activeApiBase}${cleanEndpoint}`;
 
   try {
-    const { token, branchId } = await getAuthSessionContext();
+    const { token, branchId, userId, roleId } = await getAuthSessionContext();
     const requestUrl = options?.method?.toUpperCase() === 'DELETE'
       ? targetUrl
       : addCurrentUserBranchId(targetUrl, branchId);
     const response = await fetch(requestUrl, {
       ...options,
-      headers: createRequestHeaders(options?.headers, token, branchId)
+      headers: createRequestHeaders(options?.headers, token, branchId, userId, roleId)
     });
 
     const responseText = await response.text();
@@ -960,6 +976,11 @@ getLoanApplications: async (params?: {
   createManualJournal: (params: any) =>
     fetchApi<{ success: boolean; data: any }>('/accounting/manual-journal', {
       method: 'POST',
+      body: JSON.stringify(params)
+    }),
+  updateJournal: (id: string, params: any) =>
+    fetchApi<{ success: boolean; data: any; message?: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
       body: JSON.stringify(params)
     }),
   getGLReconciliation: (branch_id?: string) =>
