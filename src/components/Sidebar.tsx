@@ -73,24 +73,24 @@ export const SIDEBAR_MODULE_TOGGLES: SidebarModuleToggleItem[] = [
     group: 'core',
     icon: CreditCard
   },
-  {
-    key: 'feature_share_capital',
-    tabId: 'share_capital',
-    label: 'Share Capital (CBU)',
-    shortLabel: 'CBU',
-    description: 'Capital build-up, shares, and dividends',
-    group: 'core',
-    icon: Coins
-  },
-  {
-    key: 'feature_savings',
-    tabId: 'savings',
-    label: 'Savings & Deposits',
-    shortLabel: 'Savings',
-    description: 'Member savings and time deposits',
-    group: 'core',
-    icon: PiggyBank
-  },
+  // {
+  //   key: 'feature_share_capital',
+  //   tabId: 'share_capital',
+  //   label: 'Share Capital (CBU)',
+  //   shortLabel: 'CBU',
+  //   description: 'Capital build-up, shares, and dividends',
+  //   group: 'core',
+  //   icon: Coins
+  // },
+  // {
+  //   key: 'feature_savings',
+  //   tabId: 'savings',
+  //   label: 'Savings & Deposits',
+  //   shortLabel: 'Savings',
+  //   description: 'Member savings and time deposits',
+  //   group: 'core',
+  //   icon: PiggyBank
+  // },
   {
     key: 'feature_accounting',
     tabId: 'accounting',
@@ -260,22 +260,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       section: 'operations',
       featureKey: 'feature_loans'
     },
-    {
-      id: 'share_capital',
-      label: 'Share Capital (CBU)',
-      shortLabel: 'Capital',
-      icon: Coins,
-      section: 'operations',
-      featureKey: 'feature_share_capital'
-    },
-    {
-      id: 'savings',
-      label: 'Savings & Deposits',
-      shortLabel: 'Savings',
-      icon: PiggyBank,
-      section: 'operations',
-      featureKey: 'feature_savings'
-    },
+    // {
+    //   id: 'share_capital',
+    //   label: 'Share Capital (CBU)',
+    //   shortLabel: 'Capital',
+    //   icon: Coins,
+    //   section: 'operations',
+    //   featureKey: 'feature_share_capital'
+    // },
+    // {
+    //   id: 'savings',
+    //   label: 'Savings & Deposits',
+    //   shortLabel: 'Savings',
+    //   icon: PiggyBank,
+    //   section: 'operations',
+    //   featureKey: 'feature_savings'
+    // },
     // 2. Accounting & Reporting
     {
       id: 'accounting',

@@ -560,6 +560,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       setTimeout(() => setSuccessMsg(null), 5000);
       loadJournals();
       window.dispatchEvent(new CustomEvent('coop:data-changed'));
+      openCreateModal('JV')
     } catch (err: any) {
       setErrorMsg(err.message || 'Error posting journal entry');
     }
@@ -623,7 +624,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
               title="Post a General Journal Entry (JV)"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New JV</span>
+              <span>New GJ</span>
             </button>
             <button
               id="btn-new-or"

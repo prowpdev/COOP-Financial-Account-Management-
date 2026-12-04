@@ -314,7 +314,7 @@ export const AccountingOverviewDashboard: React.FC<AccountingOverviewDashboardPr
             onClick={() => onNewVoucher('JV')}
             className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 rounded-xl text-xs font-semibold cursor-pointer transition"
           >
-            <span>+ New JV</span>
+            <span>+ New GJ</span>
           </button>
           <button
             onClick={() => onNewVoucher('OR')}

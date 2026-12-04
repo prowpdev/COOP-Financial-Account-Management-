@@ -130,14 +130,15 @@ const [newCooperative, setNewCooperative] = useState({
 });
 const [filteredBranches,setFilteredBranches] = useState(branches);
 
-const handleCoopChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+const handleCoopChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
   const coopId = e.target.value;
+  const response = await LoadBranches();
+  setBranches(response);
   const availableBranches = branches.filter(
     (branch: any) => branch.coop_id === coopId
   );
   setFilteredBranches(availableBranches);
   setStaffRegCoopId(coopId)
-  console.log(coopId);
   
 };
 const handleCreateCoop = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -200,7 +201,8 @@ try {
     setActivePortal("staff")
     setAuthMode("login")
      setBranchFormResponse(false);
-  },2000)
+     
+  },1000)
 }
 
 };
@@ -477,14 +479,14 @@ const getErrorMessage = (error: unknown): string => {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-extrabold text-base tracking-tight text-white">
-                  Mayap Care Agriculture Coop.
+                  Cooperative ERP System
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  CDA Reg. 9502-100234
+                  v1.0.0
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Integrated Agricultural Credit & Financial Management System
+                Integrated Cooperative Management System
               </p>
             </div>
           </div>

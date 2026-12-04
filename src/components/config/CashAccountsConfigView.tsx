@@ -1805,7 +1805,7 @@ export const CashAccountsConfigView: React.FC<CashAccountsConfigViewProps> = ({
                   <h4 className="font-bold text-white text-sm">Manual Journal Voucher (Accounting Menu)</h4>
                 </div>
                 <p className="text-slate-400">
-                  For external wholesale loan drawdowns, DA/CDA grants, or wire remittances, navigate to <strong>Accounting &rarr; Journal Vouchers &rarr; New JV</strong>.
+                  For external wholesale loan drawdowns, DA/CDA grants, or wire remittances, navigate to <strong>Accounting &rarr; Journal Vouchers &rarr; New GJ</strong>.
                   Debit <strong>GL 1120 (Cash in Bank)</strong> and credit the corresponding liability or subsidy account.
                 </p>
               </div>
