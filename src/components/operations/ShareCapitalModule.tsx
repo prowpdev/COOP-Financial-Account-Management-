@@ -241,10 +241,13 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
     try {
       await api.deleteShareCapitalAccount(acc.id);
       setNotice(`Account ${acc.account_number} deleted successfully.`);
-      setTimeout(() => setNotice(null), 4000);
+      setTimeout(() => setNotice(null), 1000);
       await loadAccounts();
     } catch (err: any) {
       alert(err.message || 'Failed to delete account.');
+    }
+    finally {
+      setEditingAccount(null);
     }
   };
 
@@ -533,7 +536,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
               setCreateError(null);
               setIsCreating(true);
             }}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow transition"
+            className="hidden cbu-btn flex items-center space-x-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow transition"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Open Share Capital Account</span>
@@ -705,6 +708,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                 <label className="text-xs text-slate-300 font-medium">Account Number</label>
                 <input
                   value={newAccount.account_number}
+                  disabled
                   onChange={e => setNewAccount({ ...newAccount, account_number: e.target.value })}
                   placeholder="e.g. CBU-2026-00005"
                   className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
@@ -718,6 +722,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                   <input
                     type="number"
                     min="1"
+                    disbled
                     step="1"
                     value={newAccount.par_value}
                     onChange={e => setNewAccount({ ...newAccount, par_value: Number(e.target.value) || 100 })}
@@ -860,6 +865,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                   <label className="text-xs text-slate-300 font-medium">Account Number</label>
                   <input
                     type="text"
+                    disabled
                     value={editForm.account_number}
                     onChange={e => setEditForm({ ...editForm, account_number: e.target.value })}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
@@ -883,6 +889,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                   <label className="text-xs text-slate-300 font-medium">Par Value / Share (₱)</label>
                   <input
                     type="number"
+                    disabled
                     min="1"
                     step="1"
                     value={editForm.par_value}
@@ -921,6 +928,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                   </div>
                   <input
                     type="number"
+                    disabled
                     min="1"
                     value={editForm.subscribed_shares}
                     onChange={e => {
@@ -946,6 +954,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
                   </div>
                   <input
                     type="number"
+                    disabled
                     min="0"
                     value={editForm.paid_up_shares}
                     onChange={e => {

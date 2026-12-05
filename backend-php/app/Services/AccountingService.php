@@ -740,6 +740,83 @@ class AccountingService
     }
 
     /**
+     * Permanently delete a journal entry and all of its lines.
+     */
+    public function deleteJournalEntry(string $id, ?string $branchId = null, ?string $performedBy = null): array
+    {
+        $this->db->beginTransaction();
+
+        try {
+            $sql = "
+                SELECT *
+                FROM journal_entries
+                WHERE (id = :id OR voucher_number = :voucher_number)
+            ";
+            $params = ['id' => $id, 'voucher_number' => $id];
+            BranchScope::appendCondition($sql, $params, 'branch_id', $branchId);
+            $stmt = $this->db->prepare($sql . ' LIMIT 1 FOR UPDATE');
+            $stmt->execute($params);
+            $entry = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$entry) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            if (strtolower((string)($entry['status'] ?? '')) === 'reversed') {
+                throw new \RuntimeException('Reversed journal entries cannot be deleted.');
+            }
+
+            if (!empty($entry['period_id'])) {
+                $periodStmt = $this->db->prepare('SELECT name, status FROM accounting_periods WHERE id = ? LIMIT 1');
+                $periodStmt->execute([$entry['period_id']]);
+                $period = $periodStmt->fetch(PDO::FETCH_ASSOC);
+                if ($period && strcasecmp((string)$period['status'], 'Closed') === 0) {
+                    throw new \RuntimeException(
+                        sprintf('Accounting period "%s" is closed. Journal entries in closed periods cannot be deleted.', $period['name'])
+                    );
+                }
+            }
+
+            $lineStmt = $this->db->prepare("
+                SELECT account_id, debit, credit, subsidiary_type, subsidiary_id
+                FROM journal_lines
+                WHERE journal_entry_id = ?
+            ");
+            $lineStmt->execute([$entry['id']]);
+            $lines = $lineStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $deleteLines = $this->db->prepare('DELETE FROM journal_lines WHERE journal_entry_id = ?');
+            $deleteLines->execute([$entry['id']]);
+            $deleteEntry = $this->db->prepare('DELETE FROM journal_entries WHERE id = ?');
+            $deleteEntry->execute([$entry['id']]);
+            if ($deleteEntry->rowCount() === 0) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            $this->audit->recordAuditTrail(
+                'journal_entries',
+                ['entry' => $entry, 'lines' => $lines],
+                'None',
+                $performedBy ?: 'Administrator',
+                'Journal entry permanently deleted',
+                'DELETE'
+            );
+
+            $this->db->commit();
+            return [
+                'id' => $entry['id'],
+                'voucher_number' => $entry['voucher_number'],
+                'deleted_lines' => count($lines)
+            ];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Reverse a Journal Entry
      */
     public function reverseJournalEntry(string $id, string $reason = 'Reversal'): array

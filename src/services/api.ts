@@ -122,7 +122,15 @@ export function safeArray<T = any>(payload: any): T[] {
   }
   return [];
 }
+function handleUnauthorized() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  localStorage.removeItem('branchId');
 
+  sessionStorage.clear();
+
+  window.location.replace('/login');
+}
 export async function fetchApi<T>(endpoint: string, options?: RequestInit, retries = 1): Promise<T> {
   let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   if (activeApiBase.endsWith('/api') && cleanEndpoint.startsWith('/api/')) {
@@ -139,7 +147,14 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit, retri
       ...options,
       headers: createRequestHeaders(options?.headers, token, branchId, userId, roleId)
     });
+    // Handle expired or invalid authentication
+    if (response.status === 401) {
+      handleUnauthorized();
 
+      throw Object.assign(new Error('Session expired. Please log in again.'), {
+        isUnauthorized: true
+      });
+    }
     const responseText = await response.text();
     if (!responseText) {
       throw new Error(
@@ -164,6 +179,7 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit, retri
         response.statusText ||
         `API request failed with status ${response.status}`;
       throw new Error(errorMessage);
+
     }
     // Let open reports re-query immediately after any successful create, edit, or posting.
     // This avoids making users refresh the browser to see saved data.
@@ -982,6 +998,10 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; data: any; message?: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(params)
+    }),
+  deleteJournalEntry: (id: string) =>
+    fetchApi<{ success: boolean; message: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
     }),
   importJournalsCsv: (params: { entries: any[]; branch_id?: string; performed_by?: string }) =>
     fetchApi<{

@@ -472,6 +472,56 @@ class AccountingController extends BaseController
 
 
     /**
+     * DELETE /api/accounting/journals/:id
+     */
+    public function deleteJournal(string $id): never
+    {
+        $user = $this->getCurrentUser();
+        $claims = $this->authClaims ?? [];
+
+        if (!$user || (isset($user['active']) && (int)$user['active'] === 0)) {
+            $this->error('Access denied. Valid active administrator account required.', 403);
+        }
+
+        $roleId = strtolower((string)($user['role_id'] ?? $claims['role_id'] ?? ''));
+        $roleName = strtolower((string)($user['role_name'] ?? ''));
+        $isAdmin = !empty($user['is_super_admin'])
+            || in_array($roleId, ['role_admin', 'role_superadmin', 'admin', 'superadmin'], true)
+            || str_contains($roleName, 'admin');
+
+        if (!$isAdmin && !empty($user['role_id'])) {
+            try {
+                $stmt = $this->db->prepare('SELECT permissions FROM user_roles WHERE id = ? LIMIT 1');
+                $stmt->execute([$user['role_id']]);
+                $role = $stmt->fetch(PDO::FETCH_ASSOC);
+                if ($role && !empty($role['permissions'])) {
+                    $perms = is_string($role['permissions']) ? json_decode($role['permissions'], true) : $role['permissions'];
+                    if (is_array($perms) && (in_array('journal.edit', $perms, true) || in_array('all', $perms, true))) {
+                        $isAdmin = true;
+                    }
+                }
+            } catch (\Throwable) {
+                // Keep strict authorization if role lookup fails
+            }
+        }
+
+        if (!$isAdmin) {
+            $this->error('Access denied. Only administrators can delete journal entries.', 403);
+        }
+
+        try {
+            $performedBy = (string)($user['full_name'] ?? $user['username'] ?? 'Administrator');
+            $deleted = $this->accounting->deleteJournalEntry($id, $this->getCurrentUserBranchId(), $performedBy);
+            $this->success($deleted, 'Journal entry and its lines were permanently deleted.');
+        } catch (\RuntimeException $e) {
+            $status = $e->getMessage() === 'Journal entry not found.' ? 404 : 409;
+            $this->error($e->getMessage(), $status);
+        } catch (\Throwable $e) {
+            $this->error('Failed to delete journal entry: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
      * POST /api/accounting/journals/:id/reverse
      */
     public function reverseJournal(string $id): never

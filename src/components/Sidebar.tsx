@@ -73,15 +73,15 @@ export const SIDEBAR_MODULE_TOGGLES: SidebarModuleToggleItem[] = [
     group: 'core',
     icon: CreditCard
   },
-  // {
-  //   key: 'feature_share_capital',
-  //   tabId: 'share_capital',
-  //   label: 'Share Capital (CBU)',
-  //   shortLabel: 'CBU',
-  //   description: 'Capital build-up, shares, and dividends',
-  //   group: 'core',
-  //   icon: Coins
-  // },
+  {
+    key: 'feature_share_capital',
+    tabId: 'share_capital',
+    label: 'Share Capital (CBU)',
+    shortLabel: 'CBU',
+    description: 'Capital build-up, shares, and dividends',
+    group: 'core',
+    icon: Coins
+  },
   // {
   //   key: 'feature_savings',
   //   tabId: 'savings',
@@ -260,14 +260,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       section: 'operations',
       featureKey: 'feature_loans'
     },
-    // {
-    //   id: 'share_capital',
-    //   label: 'Share Capital (CBU)',
-    //   shortLabel: 'Capital',
-    //   icon: Coins,
-    //   section: 'operations',
-    //   featureKey: 'feature_share_capital'
-    // },
+    {
+      id: 'share_capital',
+      label: 'Share Capital (CBU)',
+      shortLabel: 'Capital',
+      icon: Coins,
+      section: 'operations',
+      featureKey: 'feature_share_capital'
+    },
     // {
     //   id: 'savings',
     //   label: 'Savings & Deposits',

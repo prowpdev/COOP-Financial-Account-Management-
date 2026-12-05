@@ -779,6 +779,22 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     setIsCreatingJV(true);
   };
 
+  const deleteJournalEntry = async (entry: JournalEntry) => {
+    if (!canEditJournals) {
+      throw new Error('Only administrators are permitted to delete journal entries.');
+    }
+
+    const voucherNumber = entry.voucher_number || entry.id;
+    if (!window.confirm(`Permanently delete journal entry ${voucherNumber} and all of its lines? This cannot be undone.`)) {
+      return;
+    }
+
+    setErrorMsg(null);
+    const result = await api.deleteJournalEntry(entry.id);
+    setSuccessMsg(result.message || `Journal entry ${voucherNumber} deleted successfully.`);
+    setTimeout(() => setSuccessMsg(null), 5000);
+  };
+
   const handlePostJV = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingJV) return;
@@ -1498,6 +1514,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           data={enrichedJournals}
           columns={generalJournalCols}
           onRowEdit={canEditJournals ? (item) => openEditModal(item) : undefined}
+          onRowDelete={canEditJournals ? deleteJournalEntry : undefined}
           defaultSortKey="posting_date"
           defaultSortDir="desc"
         />

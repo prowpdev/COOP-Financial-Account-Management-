@@ -966,6 +966,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                               type="button"
                               title="Delete record"
                               aria-label="Delete record"
+                              disabled={String(item?.status || '').toLowerCase() === 'reversed'}
                               onClick={async event => {
                                 event.stopPropagation();
                                 try {
@@ -974,9 +975,10 @@ export function ExcelGridTable<T extends Record<string, any>>({
                                   showToast(`Failed to delete: ${err.message || err}`, 'error');
                                 }
                               }}
-                              className="inline-flex items-center justify-center rounded p-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
+                              className="inline-flex items-center space-x-1 rounded-lg px-2 py-1 text-[11px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-600 hover:text-white transition cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>

@@ -6561,6 +6561,81 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
   });
 });
 
+// Permanently delete a journal entry and its lines.
+router.delete('/accounting/journals/:id', (req: Request, res: Response) => {
+  const authHeader = String(req.headers['authorization'] || '');
+  if (!authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length === 0) {
+    return res.status(401).json({ success: false, error: 'Authentication required to delete journal entries.' });
+  }
+
+  const reqUserId = String(req.headers['x-user-id'] || '').trim();
+  const users = db.getTable('users') || [];
+  const roles = db.getTable('user_roles') || [];
+  const actingUser = reqUserId ? users.find((user: any) => user.id === reqUserId) : null;
+  if (!actingUser || actingUser.active === false || Number(actingUser.active) === 0) {
+    return res.status(403).json({ success: false, error: 'Access denied. Valid active administrator account required.' });
+  }
+
+  const actingRole = roles.find((role: any) => role.id === actingUser.role_id);
+  const roleIdLower = String(actingUser.role_id || '').toLowerCase();
+  const roleNameLower = String(actingRole?.name || '').toLowerCase();
+  const permissions: string[] = Array.isArray(actingRole?.permissions) ? actingRole.permissions : [];
+  const isAdminUser =
+    Boolean(actingUser.is_super_admin) ||
+    roleIdLower === 'role_admin' ||
+    roleIdLower === 'role_superadmin' ||
+    roleIdLower === 'admin' ||
+    roleIdLower === 'superadmin' ||
+    roleNameLower.includes('admin') ||
+    permissions.includes('journal.edit') ||
+    permissions.includes('all');
+
+  if (!isAdminUser) {
+    return res.status(403).json({ success: false, error: 'Access denied. Only administrators can delete journal entries.' });
+  }
+
+  const targetId = String(req.params.id || '').trim();
+  const entries = db.getTable('journal_entries') || [];
+  const existing = entries.find((entry: any) => entry.id === targetId || entry.voucher_number === targetId);
+  if (!existing) {
+    return res.status(404).json({ success: false, error: 'Journal entry not found.' });
+  }
+  if (String(existing.status || '').toLowerCase() === 'reversed') {
+    return res.status(409).json({ success: false, error: 'Reversed journal entries cannot be deleted.' });
+  }
+
+  const periods = db.getTable('accounting_periods') || [];
+  const period = periods.find((item: any) =>
+    (existing.period_id && item.id === existing.period_id) ||
+    (existing.posting_date >= item.start_date && existing.posting_date <= item.end_date)
+  );
+  if (String(period?.status || '').toLowerCase() === 'closed') {
+    return res.status(409).json({
+      success: false,
+      error: `Accounting period "${period.name}" is closed. Journal entries in closed periods cannot be deleted.`
+    });
+  }
+
+  const lines = (db.getTable('journal_lines') || []).filter((line: any) => line.journal_entry_id === existing.id);
+  const actorName = String(actingUser.full_name || actingUser.username || 'Administrator');
+  db.delete('journal_lines', (line: any) => line.journal_entry_id === existing.id);
+  db.delete('journal_entries', (entry: any) => entry.id === existing.id);
+  db.recordAudit(
+    `Journal Entry Deleted: ${existing.voucher_number}`,
+    { ...existing, lines },
+    null,
+    actorName,
+    `Administrator permanently deleted journal voucher ${existing.voucher_number}`,
+    existing.branch_id,
+    actingUser.id
+  );
+
+  return res.json({
+    success: true,
+    message: `Journal entry ${existing.voucher_number} and its lines were permanently deleted.`
+  });
+});
+
 // Bulk Import Balanced Journal Entries (CSV / Structured Vouchers)
 router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/import-csv'], (req: Request, res: Response) => {
   const authHeader = String(req.headers['authorization'] || '');
