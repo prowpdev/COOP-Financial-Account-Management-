@@ -465,7 +465,6 @@ class AuthController extends BaseController
         $userId = $input['user_id'] ?? null;
         $memberId = $input['member_id'] ?? null;
         $newPassword = $input['new_password'] ?? $input['password'] ?? '';
-
         if (empty($newPassword) || strlen($newPassword) < 4) {
             $this->error('New password must be at least 4 characters.', 422);
         }

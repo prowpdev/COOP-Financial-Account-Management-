@@ -37,4 +37,21 @@ final class BranchScope
             : " WHERE {$column} = :current_user_branch_id";
         $params[':current_user_branch_id'] = $branchId;
     }
+
+    public static function getCurrentCooperativeId(?string $fallback = null): ?string
+    {
+        $branchId = self::currentBranchId($fallback);
+        if ($branchId === null) {
+            return null;
+        }
+    
+
+        // Fetch the cooperative_id for the current branch from the database
+        $db = Database::getConnection();
+        $stmt = $db->prepare("SELECT coop_id FROM branches WHERE id = :branch_id LIMIT 1");
+        $stmt->execute([':branch_id' => $branchId]);
+        $result = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $result['coop_id'] ?? null;
+    }
 }

@@ -333,6 +333,11 @@ class AccountingService
             $accId = (string)($line['account_id'] ?? '');
             $targetMemberId = $line['subsidiary_id'] ?? ($data['member_id'] ?? null);
 
+
+            /*
+            * define the account codes that are considered as Paid-up Share Capital ( CBU Settings )
+            */
+
             if ($credit > 0 && $targetMemberId) {
                 $isShareCapital = in_array($accId, ['acc_3110', '3110', 'acc_3120', '3120', 'acc_3010', '3010', 'acc_3100', '3100'], true);
                 if (!$isShareCapital) {
@@ -350,77 +355,100 @@ class AccountingService
                 }
 
                 if ($isShareCapital) {
-                    // Find or create CBU account
-                    $cbuStmt = $this->db->prepare("SELECT * FROM share_capital_accounts WHERE member_id = ? LIMIT 1");
-                    $cbuStmt->execute([$targetMemberId]);
-                    $cbuAcc = $cbuStmt->fetch(PDO::FETCH_ASSOC);
+                    $branchId = BranchScope::currentBranchId();
+                    $coopId = BranchScope::getCurrentCooperativeId();
+                    // $shareCapitalSettingsStmt = $this->db->prepare("SELECT * FROM share_capital_settings WHERE cooperative_id = ? LIMIT 1");
+                    // $shareCapitalSettingsStmt->execute([$coopId]);
+                    // $shareCapitalSettings = $shareCapitalSettingsStmt->fetch(PDO::FETCH_ASSOC);
+                   
+                    try {
+                         // Find or create CBU account
+                        $cbuStmt = $this->db->prepare("SELECT * FROM share_capital_accounts WHERE member_id = ? LIMIT 1");
+                        $cbuStmt->execute([$targetMemberId]);
+                        $cbuAcc = $cbuStmt->fetch(PDO::FETCH_ASSOC);
 
-                    $parVal = (float)($cbuAcc['par_value'] ?? 100);
-                    if ($parVal <= 0) $parVal = 100;
-                    $addedShares = (int)floor($credit / $parVal);
-                    if ($addedShares <= 0) $addedShares = 1;
+                        $parVal = (float)($cbuAcc['par_value'] ?? 100);
+                        if ($parVal <= 0) $parVal = 100;
+                        $addedShares = (int)floor($credit / $parVal);
+                        if ($addedShares <= 0) $addedShares = 1;
 
-                    if (!$cbuAcc) {
-                        $newAccId = 'cbu_' . bin2hex(random_bytes(6));
-                        $newAccNo = 'CBU-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT);
-                        $initSub = max(100, $addedShares);
-                        $insCbu = $this->db->prepare("
-                                INSERT INTO share_capital_accounts (
-                                    id, account_number, member_id, branch_id, par_value,
-                                    subscribed_shares, subscribed_amount, paid_up_shares, paid_up_amount, status, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW())
-                            ");
-                        $insCbu->execute([
-                            $newAccId,
-                            $newAccNo,
-                            $targetMemberId,
-                            $branchId,
-                            $parVal,
-                            $initSub,
-                            $initSub * $parVal,
-                            $addedShares,
-                            $credit
-                        ]);
-                        $cbuAccId = $newAccId;
-                        $cbuBalance = $credit;
-                    } else {
-                        $cbuAccId = $cbuAcc['id'];
-                        $newPaidShares = (int)($cbuAcc['paid_up_shares'] ?? 0) + $addedShares;
-                        $newPaidAmount = (float)($cbuAcc['paid_up_amount'] ?? 0) + $credit;
-                        $newSubShares = max((int)($cbuAcc['subscribed_shares'] ?? 0), $newPaidShares);
-                        $newSubAmount = $newSubShares * $parVal;
+                        if (!$cbuAcc) {
+                            
+                            $newAccId = 'cbu_' . bin2hex(random_bytes(6));
+                            $newAccNo = 'CBU-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT);
+                            $initSub = max(100, $addedShares);
+                            $insCbu = $this->db->prepare("
+                                    INSERT INTO share_capital_accounts (
+                                        id, account_number, member_id, branch_id,
+                                        subscribed_shares, subscribed_amount, paid_up_shares, paid_up_amount, status, created_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW())
+                                ");
+                               
+                            $insCbu->execute([
+                                $newAccId,
+                                $newAccNo,
+                                $targetMemberId,
+                                $branchId,
+                                $initSub,
+                                $initSub * $parVal,
+                                $addedShares,
+                                $credit
+                            ]);
+                            $cbuAccId = $newAccId;
+                            $cbuBalance = $credit;
+                        } else {
+                            $cbuAccId = $cbuAcc['id'];
+                            $newPaidShares = (int)($cbuAcc['paid_up_shares'] ?? 0) + $addedShares;
+                            $newPaidAmount = (float)($cbuAcc['paid_up_amount'] ?? 0) + $credit;
+                            $newSubShares = max((int)($cbuAcc['subscribed_shares'] ?? 0), $newPaidShares);
+                            $newSubAmount = $newSubShares * $parVal;
 
-                        $updCbu = $this->db->prepare("
-                                UPDATE share_capital_accounts
-                                SET paid_up_shares = ?, paid_up_amount = ?, subscribed_shares = ?, subscribed_amount = ?
-                                WHERE id = ?
-                            ");
-                        $updCbu->execute([$newPaidShares, $newPaidAmount, $newSubShares, $newSubAmount, $cbuAccId]);
-                        $cbuBalance = $newPaidAmount;
+                            $updCbu = $this->db->prepare("
+                                    UPDATE share_capital_accounts
+                                    SET paid_up_shares = ?, paid_up_amount = ?, subscribed_shares = ?, subscribed_amount = ?
+                                    WHERE id = ?
+                                ");
+                            $updCbu->execute([$newPaidShares, $newPaidAmount, $newSubShares, $newSubAmount, $cbuAccId]);
+                            $cbuBalance = $newPaidAmount;
+                        }
+                    } catch (\Throwable $th) {
+                        //throw $th;
+                        throw new \RuntimeException('Failed to update Paid-up Share Capital account: ' . $th->getMessage());
                     }
 
                     // Insert transaction
                     $txId = 'sct_' . bin2hex(random_bytes(6));
                     $insTx = $this->db->prepare("
                             INSERT INTO share_capital_transactions (
-                                id, share_capital_account_id, share_account_id, member_id,
-                                type, transaction_type, shares, amount, balance_after,
-                                reference_no, receipt_no, transaction_date, notes, created_at
-                            ) VALUES (?, ?, ?, ?, 'PAYMENT', 'PAYMENT', ?, ?, ?, ?, ?, ?, ?, NOW())
+                                id, receipt_no,share_account_id, member_id,
+                                type, shares, amount,
+                                transaction_date, cash_account_id ,created_at, branch_id
+                            ) VALUES (?, ?, ?, ?, 'PAYMENT', ?, ?, ?, ?, NOW(), ?)
                         ");
                     $insTx->execute([
                         $txId,
-                        $cbuAccId,
+                        $voucherNo,
                         $cbuAccId,
                         $targetMemberId,
                         $addedShares,
                         $credit,
-                        $cbuBalance,
-                        $voucherNo,
-                        $voucherNo,
                         $postingDate,
-                        "Journal Voucher ({$voucherNo}): Paid-Up Share Capital Contribution"
+                        null, // cash_account_id can be set if needed
+                        $branchId
                     ]);
+                
+                    // $insTx->execute([
+                    //     $txId,
+                    //     $cbuAccId,
+                    //     $targetMemberId,
+                    //     $addedShares,
+                    //     $credit,
+                    //     $cbuBalance,
+                    //     $voucherNo,
+                    //     $voucherNo,
+                    //     $postingDate,
+                    //     "Journal Voucher ({$voucherNo}): Paid-Up Share Capital Contribution"
+                    // ]);
                 }
             }
 
@@ -807,35 +835,19 @@ class AccountingService
 
         try {
             $stmt = $this->db->prepare("
-                INSERT INTO accounting_mappings (id, name, transaction_type, event_type, description, debit_account_id, credit_account_id, is_system)
-                VALUES (:id, :name, :type, :type2, :desc, :debit, :credit, 0)
-            ");
-            $stmt->execute([
-                'id'    => $id,
-                'name'  => $name,
-                'type'  => $type,
-                'type2' => $type,
-                'desc'  => $desc,
-                'debit' => $debit,
-                'credit' => $credit
-            ]);
-        } catch (\Exception $e) {
-            // Fallback for schemas with only event_type
-            try {
-                $stmt2 = $this->db->prepare("
-                    INSERT INTO accounting_mappings (id, event_type, description, debit_account_id, credit_account_id, is_system)
+                    INSERT INTO accounting_mappings (id, event_type, description, debit_account_id, credit_account_id, is_system, branch_id)
                     VALUES (:id, :type, :desc, :debit, :credit, 0)
                 ");
-                $stmt2->execute([
+            $stmt->execute([
                     'id'    => $id,
                     'type'  => $type,
                     'desc'  => $desc,
                     'debit' => $debit,
-                    'credit' => $credit
+                    'credit' => $credit,
+                    'branch_id' => BranchScope::currentBranchId()
                 ]);
-            } catch (\Exception $e2) {
-                // Return payload in memory
-            }
+        } catch (\Exception $e) {
+           
         }
 
         return [
