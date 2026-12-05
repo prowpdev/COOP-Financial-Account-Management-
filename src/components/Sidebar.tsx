@@ -637,7 +637,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           transition-all duration-300 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 min-h-0
           w-72 max-w-[85vw] md:max-w-none
           ${effectiveCollapsed ? 'md:w-20' : 'md:w-64'}
-          ${isOpenMobile ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:transform-none'}
+          ${isOpenMobile ? 'max-md:translate-x-0 shadow-2xl' : 'max-md:-translate-x-full'}
         `}
       >
         {/* Sidebar Header with Collapse / Expand Toggle & Mobile Close */}
