@@ -10,8 +10,6 @@ import {
   Phone,
   Mail,
   MapPin,
-  FileSpreadsheet,
-  LayoutGrid,
   FileText,
   UserPlus,
   Sparkles,
@@ -31,6 +29,8 @@ import { MemberImportModal } from './MemberImportModal';
 import { api } from '../../services/api';
 import { Branch, CustomField, Member, MemberType, User } from '../../types';
 
+export type MembersViewMode = 'excel' | 'cards' | 'report';
+
 interface MembersModuleProps {
   branches: Branch[];
   memberTypes: MemberType[];
@@ -38,10 +38,26 @@ interface MembersModuleProps {
   currentUser: User;
   selectedBranchId?: string;
   onSelectBranch?: (id: string) => void;
+  initialViewMode?: MembersViewMode;
   onNavigateToFields?: () => void;
   onNavigateToProfile?: (memberId: string) => void;
   onRefreshCustomFields?: () => void;
 }
+
+const MEMBERS_VIEW_META: Record<MembersViewMode, { label: string; subtitle: string }> = {
+  excel: {
+    label: 'Excel Grid',
+    subtitle: 'Interactive member spreadsheet grid with real-time search, multi-column sorting, and CSV import/export.'
+  },
+  cards: {
+    label: 'Cards View',
+    subtitle: 'Visual member directory cards showing branch assignments, TIN status, notes, and custom attributes.'
+  },
+  report: {
+    label: 'Member Report',
+    subtitle: 'Per-member transaction statements and summary reporting across loans, savings, and share capital.'
+  }
+};
 
 export const MembersModule: React.FC<MembersModuleProps> = ({
   branches,
@@ -50,6 +66,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   currentUser,
   selectedBranchId,
   onSelectBranch,
+  initialViewMode,
   onNavigateToFields,
   onNavigateToProfile,
   onRefreshCustomFields
@@ -65,7 +82,11 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isSeeding, setIsSeeding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'excel' | 'cards' | 'report'>('excel');
+  const [viewMode, setViewMode] = useState<MembersViewMode>(initialViewMode || 'excel');
+
+  useEffect(() => {
+    setViewMode(initialViewMode || 'excel');
+  }, [initialViewMode]);
 
   useEffect(() => {
     if (selectedBranchId !== undefined) {
@@ -357,56 +378,17 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
             <span>Cooperative Membership Registry</span>
             <span>•</span>
-            <span className="text-slate-400">Dynamic Custom Form Attributes</span>
+            <span className="text-slate-400">{MEMBERS_VIEW_META[viewMode].label}</span>
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight mt-1">
-            Members Directory
+            Members Directory — {MEMBERS_VIEW_META[viewMode].label}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Dynamic member onboarding adhering to configured custom fields, required document checklists, and membership tiers.
+            {MEMBERS_VIEW_META[viewMode].subtitle}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* View Switcher: Excel vs Cards */}
-          <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shadow-inner">
-            <button
-              onClick={() => setViewMode('excel')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                viewMode === 'excel'
-                  ? 'bg-emerald-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Excel Grid</span>
-            </button>
-            <button
-              onClick={() => setViewMode('cards')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                viewMode === 'cards'
-                  ? 'bg-emerald-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Cards View</span>
-            </button>
-            <button onClick={() => setViewMode('report')} className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${viewMode === 'report' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>
-              <FileText className="w-3.5 h-3.5" /><span>Member Report</span>
-            </button>
-            {onNavigateToFields && (
-              <button
-                onClick={onNavigateToFields}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-400 hover:bg-slate-800 transition cursor-pointer"
-                title="Open Member Custom Fields Module"
-              >
-                <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Custom Fields</span>
-              </button>
-            )}
-          </div>
-
           {/* Import Members from CSV (with Custom Fields Auto-Detection) */}
           <button
             id="btn-open-member-import-modal"

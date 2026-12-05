@@ -5,7 +5,6 @@ import {
   Users,
   Sliders,
   CreditCard,
-  PiggyBank,
   Coins,
   BookOpen,
   BarChart3,
@@ -28,10 +27,18 @@ import {
   LayoutGrid,
   FileText,
   ArrowLeftRight,
-  Landmark
+  Landmark,
+  Building2,
+  Hash,
+  TrendingUp,
+  Wallet
 } from 'lucide-react';
 import { FeatureToggle, User } from '../types';
 import type { AccountingTabKey } from './operations/AccountingModule';
+import type { MembersViewMode } from './operations/MembersModule';
+import type { SheetKey } from './config/ExcelWorkbench';
+import type { FinancialReportType } from './reports/FinancialReportsView';
+import type { ReportsView } from './reports/ReportsModule';
 
 export type TabKey =
   | 'superadmin_console'
@@ -55,8 +62,16 @@ export type TabKey =
 interface SidebarProps {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
+  activeMembersView?: MembersViewMode;
+  onSelectMembersView?: (view: MembersViewMode) => void;
+  activeWorkbenchSheet?: SheetKey;
+  onSelectWorkbenchSheet?: (sheet: SheetKey) => void;
   activeAccountingView?: AccountingTabKey;
   onSelectAccountingView?: (view: AccountingTabKey) => void;
+  activeFinancialReport?: FinancialReportType;
+  onSelectFinancialReport?: (report: FinancialReportType) => void;
+  activeReportsView?: ReportsView;
+  onSelectReportsView?: (view: ReportsView) => void;
   featureToggles: FeatureToggle[];
   currentUser?: User;
   isCollapsed?: boolean;
@@ -66,12 +81,20 @@ interface SidebarProps {
   onCloseMobile?: () => void;
 }
 
-export const ACCOUNTING_SUBPAGES: Array<{
-  id: AccountingTabKey;
+export interface SidebarSubpageItem<T extends string = string> {
+  id: T;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
-}> = [
+}
+
+export const MEMBERS_SUBPAGES: SidebarSubpageItem<MembersViewMode>[] = [
+  { id: 'excel', label: 'Excel Grid', icon: FileSpreadsheet },
+  { id: 'cards', label: 'Cards View', icon: LayoutGrid },
+  { id: 'report', label: 'Member Report', icon: FileText }
+];
+
+export const ACCOUNTING_SUBPAGES: SidebarSubpageItem<AccountingTabKey>[] = [
   { id: 'overview', label: 'Accounting Overview', icon: Activity },
   { id: 'reconciliation', label: 'GL Reconciliation', icon: Scale, badge: 'Auto' },
   { id: 'general_ledger', label: 'General Ledger', icon: Layers },
@@ -82,6 +105,31 @@ export const ACCOUNTING_SUBPAGES: Array<{
   { id: 'account_report', label: 'Account Ledger Report', icon: FileText },
   { id: 'mappings', label: 'GL Mappings', icon: ArrowLeftRight },
   { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark }
+];
+
+export const FINANCIAL_REPORTS_SUBPAGES: SidebarSubpageItem<FinancialReportType>[] = [
+  { id: 'trial_balance', label: 'Trial Balance Grid', icon: Scale },
+  { id: 'balance_sheet', label: 'Balance Sheet', icon: Wallet },
+  { id: 'income_statement', label: 'Income Statement', icon: TrendingUp },
+  { id: 'cda_statutory', label: 'CDA Statutory Reserve', icon: ShieldCheck, badge: 'CDA' }
+];
+
+export const REPORTS_MODULE_SUBPAGES: SidebarSubpageItem<ReportsView>[] = [
+  { id: 'subsidiary_ledger', label: 'Subsidiary Ledgers (SL)', icon: CreditCard },
+  { id: 'member_ledger', label: 'Member Transaction Audit', icon: Users },
+  { id: 'journal_ledger', label: 'Journal Ledgers (JV & Postings)', icon: Layers },
+  { id: 'account_ledger', label: 'Account Ledger Drilldown', icon: BookOpen }
+];
+
+export const WORKBENCH_SUBPAGES: SidebarSubpageItem<SheetKey>[] = [
+  { id: 'loan_products', label: 'Loan Products', icon: CreditCard },
+  { id: 'chart_of_accounts', label: 'Chart of Accounts', icon: BookOpen },
+  { id: 'fees', label: 'Fees & Penalties', icon: Coins },
+  { id: 'branches', label: 'Branch Registry', icon: Building2 },
+  { id: 'cash_accounts', label: 'Cash Accounts', icon: Landmark },
+  { id: 'approval_rules', label: 'Approval Rules', icon: Scale },
+  { id: 'custom_fields', label: 'Custom Fields', icon: Sliders },
+  { id: 'numbering_formats', label: 'Numbering Formats', icon: Hash }
 ];
 
 export interface SidebarModuleToggleItem {
@@ -225,8 +273,16 @@ export const TAB_FEATURE_KEY_MAP: Partial<Record<TabKey, string>> = SIDEBAR_MODU
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
+  activeMembersView = 'excel',
+  onSelectMembersView,
+  activeWorkbenchSheet = 'loan_products',
+  onSelectWorkbenchSheet,
   activeAccountingView = 'overview',
   onSelectAccountingView,
+  activeFinancialReport = 'trial_balance',
+  onSelectFinancialReport,
+  activeReportsView = 'subsidiary_ledger',
+  onSelectReportsView,
   featureToggles,
   currentUser,
   isCollapsed = false,
@@ -235,26 +291,112 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile = false,
   onCloseMobile
 }) => {
-  const [isAccountingOpen, setIsAccountingOpen] = useState<boolean>(activeTab === 'accounting');
-  const [isCollapsedFlyoutOpen, setIsCollapsedFlyoutOpen] = useState<boolean>(false);
-  const accountingGroupRef = useRef<HTMLDivElement>(null);
+  const [openGroups, setOpenGroups] = useState<Partial<Record<TabKey, boolean>>>(() => ({
+    [activeTab]: true
+  }));
+  const [openCollapsedFlyout, setOpenCollapsedFlyout] = useState<TabKey | null>(null);
+  const groupRefs = useRef<Partial<Record<TabKey, HTMLDivElement | null>>>({});
+
+  const getSubpageConfig = (tabId: TabKey): {
+    flyoutTitle: string;
+    subpages: SidebarSubpageItem[];
+    activeSubpage: string;
+    onSelectSubpage: (subId: string) => void;
+  } | null => {
+    switch (tabId) {
+      case 'members':
+        return {
+          flyoutTitle: 'Member Registry',
+          subpages: MEMBERS_SUBPAGES,
+          activeSubpage: activeMembersView,
+          onSelectSubpage: (subId) => {
+            if (onSelectMembersView) {
+              onSelectMembersView(subId as MembersViewMode);
+            } else {
+              onSelectTab('members');
+            }
+          }
+        };
+      case 'accounting':
+        return {
+          flyoutTitle: 'Books of Accounts & GL',
+          subpages: ACCOUNTING_SUBPAGES,
+          activeSubpage: activeAccountingView,
+          onSelectSubpage: (subId) => {
+            if (onSelectAccountingView) {
+              onSelectAccountingView(subId as AccountingTabKey);
+            } else {
+              onSelectTab('accounting');
+            }
+          }
+        };
+      case 'reports':
+        return {
+          flyoutTitle: 'Financial Statements',
+          subpages: FINANCIAL_REPORTS_SUBPAGES,
+          activeSubpage: activeFinancialReport,
+          onSelectSubpage: (subId) => {
+            if (onSelectFinancialReport) {
+              onSelectFinancialReport(subId as FinancialReportType);
+            } else {
+              onSelectTab('reports');
+            }
+          }
+        };
+      case 'reports_module':
+        return {
+          flyoutTitle: 'Reports & Ledger Workbench',
+          subpages: REPORTS_MODULE_SUBPAGES,
+          activeSubpage: activeReportsView,
+          onSelectSubpage: (subId) => {
+            if (onSelectReportsView) {
+              onSelectReportsView(subId as ReportsView);
+            } else {
+              onSelectTab('reports_module');
+            }
+          }
+        };
+      case 'excel_workbench':
+        return {
+          flyoutTitle: 'Excel Grid Workbench',
+          subpages: WORKBENCH_SUBPAGES,
+          activeSubpage: activeWorkbenchSheet,
+          onSelectSubpage: (subId) => {
+            if (onSelectWorkbenchSheet) {
+              onSelectWorkbenchSheet(subId as SheetKey);
+            } else {
+              onSelectTab('excel_workbench');
+            }
+          }
+        };
+      default:
+        return null;
+    }
+  };
 
   useEffect(() => {
-    if (activeTab === 'accounting') {
-      setIsAccountingOpen(true);
+    if (
+      activeTab === 'members' ||
+      activeTab === 'accounting' ||
+      activeTab === 'reports' ||
+      activeTab === 'reports_module' ||
+      activeTab === 'excel_workbench'
+    ) {
+      setOpenGroups(prev => ({ ...prev, [activeTab]: true }));
     }
   }, [activeTab]);
 
   useEffect(() => {
-    if (!isCollapsedFlyoutOpen) return;
+    if (!openCollapsedFlyout) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (accountingGroupRef.current && !accountingGroupRef.current.contains(e.target as Node)) {
-        setIsCollapsedFlyoutOpen(false);
+      const container = groupRefs.current[openCollapsedFlyout];
+      if (container && !container.contains(e.target as Node)) {
+        setOpenCollapsedFlyout(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isCollapsedFlyoutOpen]);
+  }, [openCollapsedFlyout]);
 
   const isFeatureEnabled = (key: string) => {
     const feat = featureToggles.find(f => f.key === key);
@@ -569,176 +711,192 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {sectionLabel}
                   </div>
                 )}
-                {item.id === 'accounting' ? (
-                  <div ref={accountingGroupRef} className="relative">
-                    <button
-                      id="nav-accounting"
-                      type="button"
-                      aria-expanded={!isCollapsed ? isAccountingOpen : isCollapsedFlyoutOpen}
-                      onClick={() => {
-                        if (isCollapsed && !isOpenMobile) {
-                          setIsCollapsedFlyoutOpen(prev => !prev);
-                          if (!isActive) {
-                            onSelectTab('accounting');
-                          }
-                          return;
-                        }
-                        if (!isActive) {
-                          onSelectTab('accounting');
-                          setIsAccountingOpen(true);
-                        } else {
-                          setIsAccountingOpen(prev => !prev);
-                        }
-                      }}
-                      title={isCollapsed ? item.label : undefined}
-                      className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
-                        isCollapsed
-                          ? 'justify-center p-3'
-                          : 'justify-between px-3 py-2.5'
-                      } ${
-                        isActive
-                          ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                          : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                      }`}
-                    >
-                      <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
-                        <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                        {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
-                      </div>
-                      {!isCollapsed && (
-                        <ChevronDown
-                          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-                            isAccountingOpen ? 'rotate-180' : ''
-                          } ${isActive ? 'text-emerald-400' : 'text-slate-400'}`}
-                        />
-                      )}
-                    </button>
-
-                    {/* Expanded Sidebar Dropdown Subpages */}
-                    {!isCollapsed && isAccountingOpen && (
-                      <div className="ml-4 pl-2.5 mt-1 border-l border-slate-800 space-y-0.5">
-                        {ACCOUNTING_SUBPAGES.map((sub) => {
-                          const SubIcon = sub.icon;
-                          const isSubActive = isActive && activeAccountingView === sub.id;
-                          return (
-                            <button
-                              key={sub.id}
-                              id={`nav-accounting-${sub.id}`}
-                              type="button"
-                              onClick={() => {
-                                if (onSelectAccountingView) {
-                                  onSelectAccountingView(sub.id);
-                                } else {
-                                  onSelectTab('accounting');
-                                }
-                                if (onCloseMobile) onCloseMobile();
-                              }}
-                              className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
-                                isSubActive
-                                  ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                                  : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                              }`}
-                            >
-                              <div className="flex items-center space-x-2.5 min-w-0">
-                                <SubIcon
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'
-                                  }`}
-                                />
-                                <span className="truncate">{sub.label}</span>
-                              </div>
-                              {sub.badge && (
-                                <span
-                                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
-                                    isSubActive
-                                      ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200'
-                                      : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
-                                  }`}
-                                >
-                                  {sub.badge}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Collapsed Sidebar Floating Popover Subpages */}
-                    {isCollapsed && !isOpenMobile && isCollapsedFlyoutOpen && (
-                      <div className="fixed left-20 z-50 w-64 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5 -mt-10 ml-1">
-                        <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
-                          Books of Accounts &amp; GL
+                {(() => {
+                  const subConfig = getSubpageConfig(item.id);
+                  if (!subConfig) {
+                    return (
+                      <button
+                        id={`nav-${item.id}`}
+                        onClick={() => {
+                          onSelectTab(item.id);
+                          if (onCloseMobile) onCloseMobile();
+                        }}
+                        title={isCollapsed ? item.label : undefined}
+                        className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
+                          isCollapsed
+                            ? 'justify-center p-3'
+                            : 'justify-between px-3 py-2.5'
+                        } ${
+                          isActive
+                            ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                            : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`}
+                      >
+                        <div className={`flex items-center truncate ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                          <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                          {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
                         </div>
-                        {ACCOUNTING_SUBPAGES.map((sub) => {
-                          const SubIcon = sub.icon;
-                          const isSubActive = isActive && activeAccountingView === sub.id;
-                          return (
-                            <button
-                              key={sub.id}
-                              type="button"
-                              onClick={() => {
-                                if (onSelectAccountingView) {
-                                  onSelectAccountingView(sub.id);
-                                } else {
-                                  onSelectTab('accounting');
-                                }
-                                setIsCollapsedFlyoutOpen(false);
-                              }}
-                              className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
-                                isSubActive
-                                  ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
-                                  : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                              }`}
-                            >
-                              <div className="flex items-center space-x-2.5 min-w-0">
-                                <SubIcon className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                                <span className="truncate">{sub.label}</span>
-                              </div>
-                              {sub.badge && (
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0 ${
-                                  isSubActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
-                                }`}>
-                                  {sub.badge}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <button
-                    id={`nav-${item.id}`}
-                    onClick={() => {
-                      onSelectTab(item.id);
-                      if (onCloseMobile) onCloseMobile();
-                    }}
-                    title={isCollapsed ? item.label : undefined}
-                    className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
-                      isCollapsed
-                        ? 'justify-center p-3'
-                        : 'justify-between px-3 py-2.5'
-                    } ${
-                      isActive
-                        ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                        : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                    }`}
-                  >
-                    <div className={`flex items-center truncate ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
-                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                      {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                        {!isCollapsed && item.badge && (
+                          <span className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
+                            isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                          }`}>
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }
+
+                  const isGroupOpen = Boolean(openGroups[item.id]);
+                  const isFlyoutOpen = openCollapsedFlyout === item.id;
+
+                  return (
+                    <div
+                      ref={(el) => {
+                        groupRefs.current[item.id] = el;
+                      }}
+                      className="relative"
+                    >
+                      <button
+                        id={`nav-${item.id}`}
+                        type="button"
+                        aria-expanded={!isCollapsed ? isGroupOpen : isFlyoutOpen}
+                        onClick={() => {
+                          if (isCollapsed && !isOpenMobile) {
+                            setOpenCollapsedFlyout(prev => (prev === item.id ? null : item.id));
+                            if (!isActive) {
+                              onSelectTab(item.id);
+                            }
+                            return;
+                          }
+                          if (!isActive) {
+                            onSelectTab(item.id);
+                            setOpenGroups(prev => ({ ...prev, [item.id]: true }));
+                          } else {
+                            setOpenGroups(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+                          }
+                        }}
+                        title={isCollapsed ? item.label : undefined}
+                        className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
+                          isCollapsed
+                            ? 'justify-center p-3'
+                            : 'justify-between px-3 py-2.5'
+                        } ${
+                          isActive
+                            ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                            : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`}
+                      >
+                        <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                          <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                          {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                        </div>
+                        {!isCollapsed && (
+                          <div className="flex items-center space-x-1.5 shrink-0 ml-1">
+                            {item.badge && (
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-tight ${
+                                isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                              }`}>
+                                {item.badge}
+                              </span>
+                            )}
+                            <ChevronDown
+                              className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                                isGroupOpen ? 'rotate-180' : ''
+                              } ${isActive ? 'text-emerald-400' : 'text-slate-400'}`}
+                            />
+                          </div>
+                        )}
+                      </button>
+
+                      {/* Expanded Sidebar Dropdown Subpages */}
+                      {!isCollapsed && isGroupOpen && (
+                        <div className="ml-4 pl-2.5 mt-1 border-l border-slate-800 space-y-0.5">
+                          {subConfig.subpages.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const isSubActive = isActive && subConfig.activeSubpage === sub.id;
+                            return (
+                              <button
+                                key={sub.id}
+                                id={`nav-${item.id}-${sub.id}`}
+                                type="button"
+                                onClick={() => {
+                                  subConfig.onSelectSubpage(sub.id);
+                                  if (onCloseMobile) onCloseMobile();
+                                }}
+                                className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                                  isSubActive
+                                    ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                                    : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-2.5 min-w-0">
+                                  <SubIcon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'
+                                    }`}
+                                  />
+                                  <span className="truncate">{sub.label}</span>
+                                </div>
+                                {sub.badge && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
+                                      isSubActive
+                                        ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200'
+                                        : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                                    }`}
+                                  >
+                                    {sub.badge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Collapsed Sidebar Floating Popover Subpages */}
+                      {isCollapsed && !isOpenMobile && isFlyoutOpen && (
+                        <div className="fixed left-20 z-50 w-64 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5 -mt-10 ml-1">
+                          <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
+                            {subConfig.flyoutTitle}
+                          </div>
+                          {subConfig.subpages.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const isSubActive = isActive && subConfig.activeSubpage === sub.id;
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => {
+                                  subConfig.onSelectSubpage(sub.id);
+                                  setOpenCollapsedFlyout(null);
+                                }}
+                                className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                                  isSubActive
+                                    ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                                    : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-2.5 min-w-0">
+                                  <SubIcon className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                                  <span className="truncate">{sub.label}</span>
+                                </div>
+                                {sub.badge && (
+                                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0 ${
+                                    isSubActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                                  }`}>
+                                    {sub.badge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                    {!isCollapsed && item.badge && (
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
-                        isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
-                      }`}>
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                )}
+                  );
+                })()}
               </React.Fragment>
             );
           })}

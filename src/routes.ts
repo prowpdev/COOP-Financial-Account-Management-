@@ -4,10 +4,12 @@ import type { ConfigSection } from './components/config/ConfigCenter';
 import type { SheetKey } from './components/config/ExcelWorkbench';
 import type { FinancialReportType } from './components/reports/FinancialReportsView';
 import type { ReportsView } from './components/reports/ReportsModule';
+import type { MembersViewMode } from './components/operations/MembersModule';
 
 export interface AppRoute {
   tab: TabKey;
   memberId?: string;
+  membersView?: MembersViewMode;
   accountingView?: AccountingTabKey;
   accountId?: string;
   configSection?: ConfigSection;
@@ -97,6 +99,12 @@ const FINANCIAL_REPORT_PATHS: Record<FinancialReportType, string> = {
   cda_statutory: 'cda-statutory'
 };
 
+const MEMBERS_VIEW_PATHS: Record<MembersViewMode, string> = {
+  excel: '',
+  cards: 'cards',
+  report: 'report'
+};
+
 const LEGACY_TAB_PATHS: Partial<Record<string, TabKey>> = {
   superadmin: 'superadmin_console',
   superadmin_console: 'superadmin_console',
@@ -166,8 +174,10 @@ export const resolveAppRoute = (
   if (parts[0] === 'members') {
     if (parts[1] === 'profile') return { tab: 'member_profile' };
     if (parts[1] === 'fields') return { tab: 'member_fields' };
+    if (parts[1] === 'cards') return { tab: 'members', membersView: 'cards' };
+    if (parts[1] === 'report') return { tab: 'members', membersView: 'report' };
     if (parts[1]) return { tab: 'member_profile', memberId: decodeRoutePart(parts[1]) };
-    return { tab: 'members' };
+    return { tab: 'members', membersView: 'excel' };
   }
 
   if (parts[0] === 'accounting') {
@@ -227,6 +237,10 @@ export const appRoutePath = (route: AppRoute): string => {
   }
   if (route.tab === 'reports') {
     return `/financial-reports/${FINANCIAL_REPORT_PATHS[route.financialReportType || 'trial_balance']}`;
+  }
+  if (route.tab === 'members') {
+    const viewPath = MEMBERS_VIEW_PATHS[route.membersView || 'excel'];
+    return viewPath ? `/members/${viewPath}` : '/members';
   }
   if (route.tab === 'reports_module') {
     return `/reports/${REPORTS_VIEW_PATHS[route.reportsView || 'subsidiary_ledger']}`;

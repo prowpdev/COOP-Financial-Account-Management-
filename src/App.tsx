@@ -248,12 +248,20 @@ export default function App() {
   const navigateToTab = (tab: TabKey) => {
     navigateToRoute({
       tab,
-      ...(tab === 'accounting' ? { accountingView: 'overview' as const } : {})
+      ...(tab === 'accounting' ? { accountingView: 'overview' as const } : {}),
+      ...(tab === 'members' ? { membersView: 'excel' as const } : {}),
+      ...(tab === 'reports' ? { financialReportType: 'trial_balance' as const } : {}),
+      ...(tab === 'reports_module' ? { reportsView: 'subsidiary_ledger' as const } : {}),
+      ...(tab === 'excel_workbench' ? { workbenchSheet: 'loan_products' as const } : {})
     });
   };
 
   const navigateToMember = (memberId: string) => {
     navigateToRoute({ tab: 'member_profile', memberId });
+  };
+
+  const navigateToMembersView = (membersView: NonNullable<AppRoute['membersView']>) => {
+    navigateToRoute({ tab: 'members', membersView });
   };
 
   const navigateToAccountingView = (
@@ -689,9 +697,29 @@ export default function App() {
             navigateToTab(tab);
             setIsMobileSidebarOpen(false);
           }}
+          activeMembersView={route.membersView || 'excel'}
+          onSelectMembersView={(view) => {
+            navigateToMembersView(view);
+            setIsMobileSidebarOpen(false);
+          }}
+          activeWorkbenchSheet={route.workbenchSheet || 'loan_products'}
+          onSelectWorkbenchSheet={(sheet) => {
+            navigateToWorkbenchSheet(sheet);
+            setIsMobileSidebarOpen(false);
+          }}
           activeAccountingView={route.accountingView || 'overview'}
           onSelectAccountingView={(view) => {
             navigateToAccountingView(view);
+            setIsMobileSidebarOpen(false);
+          }}
+          activeFinancialReport={route.financialReportType || 'trial_balance'}
+          onSelectFinancialReport={(report) => {
+            navigateToFinancialReport(report);
+            setIsMobileSidebarOpen(false);
+          }}
+          activeReportsView={route.reportsView || 'subsidiary_ledger'}
+          onSelectReportsView={(view) => {
+            navigateToReportsView(view);
             setIsMobileSidebarOpen(false);
           }}
           featureToggles={featureToggles}
@@ -740,6 +768,7 @@ export default function App() {
               onRefresh={refreshGlobalState}
               initialSheet={route.workbenchSheet}
               onNavigateToSheet={navigateToWorkbenchSheet}
+              hideSheetTabs
             />
           )}
 
@@ -751,6 +780,7 @@ export default function App() {
               currentUser={currentUser}
               selectedBranchId={selectedBranchId}
               onSelectBranch={setSelectedBranchId}
+              initialViewMode={route.membersView}
               onNavigateToFields={() => navigateToTab('member_fields')}
               onNavigateToProfile={navigateToMember}
               onRefreshCustomFields={refreshGlobalState}

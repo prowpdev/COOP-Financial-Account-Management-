@@ -44,6 +44,7 @@ interface ExcelWorkbenchProps {
   showNotice?: (type: 'success' | 'error', msg: string) => void;
   initialSheet?: SheetKey;
   onNavigateToSheet?: (sheet: SheetKey) => void;
+  hideSheetTabs?: boolean;
 }
 
 export type SheetKey =
@@ -156,7 +157,8 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
   onRefresh,
   showNotice,
   initialSheet,
-  onNavigateToSheet
+  onNavigateToSheet,
+  hideSheetTabs = false
 }) => {
   const [internalConfig, setInternalConfig] = useState<any>(initialConfigData || null);
   const [activeSheet, setActiveSheet] = useState<SheetKey>(initialSheet || 'loan_products');
@@ -168,6 +170,7 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
 
   React.useEffect(() => {
     setActiveSheet(initialSheet || 'loan_products');
+    setIsCreating(false);
   }, [initialSheet]);
 
   const navigateToSheet = (sheet: SheetKey) => {
@@ -1015,12 +1018,12 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold text-white tracking-tight">
-                  Excel Spreadsheet Configurator & Data Grid
+                  {sheetTabs.find(tab => tab.id === activeSheet)?.name || 'Excel Spreadsheet Configurator & Data Grid'}
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">
-                  Live Double-Click Editing
+                  {sheetTabs.find(tab => tab.id === activeSheet)?.count ?? 0} Rows · Live Double-Click Editing
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -1041,36 +1044,38 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
           </div>
         </div>
 
-        {/* Workbook Sheet Tabs */}
-        <div className="flex items-center space-x-1 overflow-x-auto pt-4 mt-3 border-t border-slate-800/80 no-scrollbar">
-          {sheetTabs.map(tab => {
-            const isActive = activeSheet === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => {
-                  navigateToSheet(tab.id);
-                  setIsCreating(false);
-                }}
-                className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  isActive
-                    ? 'bg-emerald-600 text-white shadow-md'
-                    : 'bg-slate-900/90 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
-                }`}
-              >
-                <span>{tab.icon}</span>
-                <span>{tab.name}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isActive ? 'bg-emerald-700 text-emerald-100' : 'bg-slate-800 text-slate-400'
+        {/* Workbook Sheet Tabs (shown when embedded inside ConfigCenter) */}
+        {!hideSheetTabs && (
+          <div className="flex items-center space-x-1 overflow-x-auto pt-4 mt-3 border-t border-slate-800/80 no-scrollbar">
+            {sheetTabs.map(tab => {
+              const isActive = activeSheet === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    navigateToSheet(tab.id);
+                    setIsCreating(false);
+                  }}
+                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                    isActive
+                      ? 'bg-emerald-600 text-white shadow-md'
+                      : 'bg-slate-900/90 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <span>{tab.icon}</span>
+                  <span>{tab.name}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                      isActive ? 'bg-emerald-700 text-emerald-100' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {isCreating && (

@@ -12,8 +12,6 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
-  CreditCard,
-  BookOpen,
   RotateCcw,
   X
 } from 'lucide-react';
@@ -100,11 +98,6 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   useEffect(() => {
     setActiveTab(initialView || 'subsidiary_ledger');
   }, [initialView]);
-
-  const navigateToView = (view: ReportsView) => {
-    setActiveTab(view);
-    onNavigateToView?.(view);
-  };
 
   useEffect(() => {
     if (selectedBranchId !== undefined) {
@@ -810,54 +803,26 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const reportGroups: Array<{
-    groupTitle: string;
-    items: Array<{
-      id: ReportsView;
-      title: string;
-      description: string;
-      metricText?: string;
-      icon: React.ComponentType<{ className?: string }>;
-    }>;
-  }> = [
-    {
-      groupTitle: 'Member & Subsidiary Ledgers',
-      items: [
-        {
-          id: 'subsidiary_ledger',
-          title: 'Subsidiary Ledgers (SL)',
-          description: 'Loans, Savings & Share Capital balances and movements',
-          icon: CreditCard
-        },
-        {
-          id: 'member_ledger',
-          title: 'Member Transaction Audit',
-          description: 'Chronological receipts, cashflows & destination GLs',
-          metricText: `${filteredMemberTransactions.length} rows`,
-          icon: Users
-        }
-      ]
+  const reportsViewMeta: Record<ReportsView, { title: string; subtitle: string }> = {
+    subsidiary_ledger: {
+      title: 'Subsidiary Ledgers (SL)',
+      subtitle: 'Loans, Savings & Share Capital member balances and transaction movements.'
     },
-    {
-      groupTitle: 'General Ledger & Accounting Books',
-      items: [
-        {
-          id: 'journal_ledger',
-          title: 'Journal Ledgers (JV & Postings)',
-          description: 'Double-entry voucher lines with Dr/Cr equilibrium check',
-          metricText: `${filteredGlLines.length} lines`,
-          icon: Layers
-        },
-        {
-          id: 'account_ledger',
-          title: 'Account Ledger Drilldown',
-          description: 'Running T-account statement for any individual GL',
-          icon: BookOpen
-        }
-      ]
+    member_ledger: {
+      title: 'Member Transaction Audit',
+      subtitle: `Chronological receipts, cashflows & destination GLs (${filteredMemberTransactions.length} rows).`
+    },
+    journal_ledger: {
+      title: 'Journal Ledgers (JV & Postings)',
+      subtitle: `Double-entry voucher lines with Dr/Cr equilibrium check (${filteredGlLines.length} lines).`
+    },
+    account_ledger: {
+      title: 'Account Ledger Drilldown',
+      subtitle: 'Running T-account statement for any individual General Ledger account.'
     }
-  ];
+  };
 
+  const activeMeta = reportsViewMeta[activeTab] || reportsViewMeta.subsidiary_ledger;
   const supportsHeaderPrintExport = activeTab === 'journal_ledger' || activeTab === 'member_ledger';
 
   return (
@@ -872,15 +837,18 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-              <h1 className="text-lg font-bold text-white tracking-tight">
-                Reports & Ledger Workbench
-              </h1>
+              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                Reports &amp; Ledger Workbench
+              </span>
               <span className="text-xs text-slate-400 font-medium">
                 · CDA Accounting Standards
               </span>
             </div>
+            <h1 className="text-lg font-bold text-white tracking-tight mt-0.5">
+              {activeMeta.title}
+            </h1>
             <p className="text-xs text-slate-400 mt-0.5 truncate">
-              Unified subsidiary ledgers, double-entry journal vouchers, GL statements, and member audit trails.
+              {activeMeta.subtitle}
             </p>
           </div>
         </div>
@@ -927,78 +895,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       </div>
 
       {/* ========================================================
-          2. ORGANIZED REPORT DIRECTORY (2 LOGICAL GROUPS)
-          ======================================================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        {reportGroups.map(group => (
-          <div
-            key={group.groupTitle}
-            className="bg-slate-900 border border-slate-800 rounded-2xl p-3"
-          >
-            <div className="px-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {group.groupTitle}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {group.items.map(item => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateToView(item.id)}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-start space-x-3 ${
-                      isActive
-                        ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
-                        : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-700 hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                        isActive
-                          ? 'bg-emerald-700/80 text-white'
-                          : 'bg-slate-800 text-emerald-400 border border-slate-700'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-xs font-bold truncate ${
-                            isActive ? 'text-white' : 'text-slate-100'
-                          }`}
-                        >
-                          {item.title}
-                        </span>
-                        {item.metricText && (
-                          <span
-                            className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                              isActive ? 'text-emerald-100 font-semibold' : 'text-slate-400'
-                            }`}
-                          >
-                            {item.metricText}
-                          </span>
-                        )}
-                      </div>
-                      <p
-                        className={`text-[11px] mt-0.5 line-clamp-1 ${
-                          isActive ? 'text-emerald-100/90' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.description}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* ========================================================
-          3. UNIFIED GLOBAL + CONTEXTUAL FILTER WORKBENCH
+          2. UNIFIED GLOBAL + CONTEXTUAL FILTER WORKBENCH
           ======================================================== */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         {/* Row 1: Universal Scope Controls (Shared Across All 4 Reports) */}

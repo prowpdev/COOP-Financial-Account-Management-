@@ -34,12 +34,18 @@ interface FinancialReportsViewProps {
 
 export type FinancialReportType = 'trial_balance' | 'balance_sheet' | 'income_statement' | 'cda_statutory';
 
+const FINANCIAL_REPORT_LABELS: Record<FinancialReportType, string> = {
+  trial_balance: 'Trial Balance Grid',
+  balance_sheet: 'Statement of Financial Condition (Balance Sheet)',
+  income_statement: 'Statement of Operations (Income Statement)',
+  cda_statutory: 'CDA Statutory Reserve Allocation'
+};
+
 export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   branches = [],
   selectedBranchId,
   onSelectBranch,
-  initialReportType,
-  onNavigateToReport
+  initialReportType
 }) => {
   const [reportType, setReportType] = useState<FinancialReportType>(initialReportType || 'trial_balance');
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
@@ -50,11 +56,6 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   useEffect(() => {
     setReportType(initialReportType || 'trial_balance');
   }, [initialReportType]);
-
-  const navigateToReport = (type: FinancialReportType) => {
-    setReportType(type);
-    onNavigateToReport?.(type);
-  };
 
   useEffect(() => {
     if (selectedBranchId !== undefined) {
@@ -334,7 +335,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <span className="text-slate-400">CDA Standard Chart of Accounts</span>
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight mt-1">
-            Financial Reports & CDA Compliance
+            {FINANCIAL_REPORT_LABELS[reportType] || 'Financial Reports & CDA Compliance'}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
             Generated directly from the configuration-driven double-entry general ledger engine.
@@ -402,50 +403,6 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
         </div>
-      </div>
-
-      {/* Report Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-2">
-        <button
-          onClick={() => navigateToReport('trial_balance')}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-            reportType === 'trial_balance'
-              ? 'bg-emerald-600 text-white shadow'
-              : 'bg-slate-900 text-slate-400 hover:text-white'
-          }`}
-        >
-          Trial Balance Grid
-        </button>
-        <button
-          onClick={() => navigateToReport('balance_sheet')}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-            reportType === 'balance_sheet'
-              ? 'bg-emerald-600 text-white shadow'
-              : 'bg-slate-900 text-slate-400 hover:text-white'
-          }`}
-        >
-          Statement of Financial Condition (Balance Sheet)
-        </button>
-        <button
-          onClick={() => navigateToReport('income_statement')}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-            reportType === 'income_statement'
-              ? 'bg-emerald-600 text-white shadow'
-              : 'bg-slate-900 text-slate-400 hover:text-white'
-          }`}
-        >
-          Statement of Operations (Income Statement)
-        </button>
-        <button
-          onClick={() => navigateToReport('cda_statutory')}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-            reportType === 'cda_statutory'
-              ? 'bg-amber-600 text-white shadow'
-              : 'bg-slate-900 text-slate-400 hover:text-white'
-          }`}
-        >
-          CDA Statutory Reserve Allocation
-        </button>
       </div>
 
       {/* Report Content Body */}
