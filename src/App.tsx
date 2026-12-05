@@ -689,6 +689,11 @@ export default function App() {
             navigateToTab(tab);
             setIsMobileSidebarOpen(false);
           }}
+          activeAccountingView={route.accountingView || 'overview'}
+          onSelectAccountingView={(view) => {
+            navigateToAccountingView(view);
+            setIsMobileSidebarOpen(false);
+          }}
           featureToggles={featureToggles}
           currentUser={currentUser}
           isCollapsed={isSidebarCollapsed}
@@ -813,9 +818,6 @@ export default function App() {
               currentUser={currentUser}
               selectedBranchId={selectedBranchId}
               onSelectBranch={setSelectedBranchId}
-              initialViewMode={route.accountingView}
-              initialAccountId={route.accountId}
-              onNavigateToView={navigateToAccountingView}
             />
           )}
 
@@ -846,6 +848,9 @@ export default function App() {
               currentUser={currentUser}
               selectedBranchId={selectedBranchId}
               onSelectBranch={setSelectedBranchId}
+              initialViewMode={route.accountingView}
+              initialAccountId={route.accountId}
+              onNavigateToView={navigateToAccountingView}
             />
           )}
 

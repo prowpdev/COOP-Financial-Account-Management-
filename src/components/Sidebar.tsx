@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
   Settings2,
@@ -13,14 +13,25 @@ import {
   ShieldCheck,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   UserCircle,
   UserCheck,
   X,
   FolderOpen,
   ShieldAlert,
-  Scroll
+  Scroll,
+  Activity,
+  Scale,
+  Layers,
+  ArrowDownLeft,
+  ArrowUpRight,
+  LayoutGrid,
+  FileText,
+  ArrowLeftRight,
+  Landmark
 } from 'lucide-react';
 import { FeatureToggle, User } from '../types';
+import type { AccountingTabKey } from './operations/AccountingModule';
 
 export type TabKey =
   | 'superadmin_console'
@@ -44,6 +55,8 @@ export type TabKey =
 interface SidebarProps {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
+  activeAccountingView?: AccountingTabKey;
+  onSelectAccountingView?: (view: AccountingTabKey) => void;
   featureToggles: FeatureToggle[];
   currentUser?: User;
   isCollapsed?: boolean;
@@ -52,6 +65,24 @@ interface SidebarProps {
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
 }
+
+export const ACCOUNTING_SUBPAGES: Array<{
+  id: AccountingTabKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: string;
+}> = [
+  { id: 'overview', label: 'Accounting Overview', icon: Activity },
+  { id: 'reconciliation', label: 'GL Reconciliation', icon: Scale, badge: 'Auto' },
+  { id: 'general_ledger', label: 'General Ledger', icon: Layers },
+  { id: 'general_journal', label: 'General Journal', icon: FileSpreadsheet },
+  { id: 'cash_receipt_journal', label: 'Cash Receipt Journal', icon: ArrowDownLeft, badge: 'CRJ' },
+  { id: 'cash_disbursement_journal', label: 'Cash Disbursement Journal', icon: ArrowUpRight, badge: 'CDJ' },
+  { id: 'voucher_cards', label: 'Voucher Cards', icon: LayoutGrid },
+  { id: 'account_report', label: 'Account Ledger Report', icon: FileText },
+  { id: 'mappings', label: 'GL Mappings', icon: ArrowLeftRight },
+  { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark }
+];
 
 export interface SidebarModuleToggleItem {
   key: string;
@@ -194,6 +225,8 @@ export const TAB_FEATURE_KEY_MAP: Partial<Record<TabKey, string>> = SIDEBAR_MODU
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
+  activeAccountingView = 'overview',
+  onSelectAccountingView,
   featureToggles,
   currentUser,
   isCollapsed = false,
@@ -202,6 +235,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile = false,
   onCloseMobile
 }) => {
+  const [isAccountingOpen, setIsAccountingOpen] = useState<boolean>(activeTab === 'accounting');
+  const [isCollapsedFlyoutOpen, setIsCollapsedFlyoutOpen] = useState<boolean>(false);
+  const accountingGroupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (activeTab === 'accounting') {
+      setIsAccountingOpen(true);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!isCollapsedFlyoutOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (accountingGroupRef.current && !accountingGroupRef.current.contains(e.target as Node)) {
+        setIsCollapsedFlyoutOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isCollapsedFlyoutOpen]);
+
   const isFeatureEnabled = (key: string) => {
     const feat = featureToggles.find(f => f.key === key);
     return feat ? feat.enabled : true;
@@ -515,35 +569,176 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {sectionLabel}
                   </div>
                 )}
-                <button
-                  id={`nav-${item.id}`}
-                  onClick={() => {
-                    onSelectTab(item.id);
-                    if (onCloseMobile) onCloseMobile();
-                  }}
-                  title={isCollapsed ? item.label : undefined}
-                  className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
-                    isCollapsed
-                      ? 'justify-center p-3'
-                      : 'justify-between px-3 py-2.5'
-                  } ${
-                    isActive
-                      ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                      : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                  }`}
-                >
-                  <div className={`flex items-center truncate ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
-                    <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                    {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                {item.id === 'accounting' ? (
+                  <div ref={accountingGroupRef} className="relative">
+                    <button
+                      id="nav-accounting"
+                      type="button"
+                      aria-expanded={!isCollapsed ? isAccountingOpen : isCollapsedFlyoutOpen}
+                      onClick={() => {
+                        if (isCollapsed && !isOpenMobile) {
+                          setIsCollapsedFlyoutOpen(prev => !prev);
+                          if (!isActive) {
+                            onSelectTab('accounting');
+                          }
+                          return;
+                        }
+                        if (!isActive) {
+                          onSelectTab('accounting');
+                          setIsAccountingOpen(true);
+                        } else {
+                          setIsAccountingOpen(prev => !prev);
+                        }
+                      }}
+                      title={isCollapsed ? item.label : undefined}
+                      className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
+                        isCollapsed
+                          ? 'justify-center p-3'
+                          : 'justify-between px-3 py-2.5'
+                      } ${
+                        isActive
+                          ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                          : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                      }`}
+                    >
+                      <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                        <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                        {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                      </div>
+                      {!isCollapsed && (
+                        <ChevronDown
+                          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                            isAccountingOpen ? 'rotate-180' : ''
+                          } ${isActive ? 'text-emerald-400' : 'text-slate-400'}`}
+                        />
+                      )}
+                    </button>
+
+                    {/* Expanded Sidebar Dropdown Subpages */}
+                    {!isCollapsed && isAccountingOpen && (
+                      <div className="ml-4 pl-2.5 mt-1 border-l border-slate-800 space-y-0.5">
+                        {ACCOUNTING_SUBPAGES.map((sub) => {
+                          const SubIcon = sub.icon;
+                          const isSubActive = isActive && activeAccountingView === sub.id;
+                          return (
+                            <button
+                              key={sub.id}
+                              id={`nav-accounting-${sub.id}`}
+                              type="button"
+                              onClick={() => {
+                                if (onSelectAccountingView) {
+                                  onSelectAccountingView(sub.id);
+                                } else {
+                                  onSelectTab('accounting');
+                                }
+                                if (onCloseMobile) onCloseMobile();
+                              }}
+                              className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                                isSubActive
+                                  ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                                  : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <SubIcon
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'
+                                  }`}
+                                />
+                                <span className="truncate">{sub.label}</span>
+                              </div>
+                              {sub.badge && (
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
+                                    isSubActive
+                                      ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200'
+                                      : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                                  }`}
+                                >
+                                  {sub.badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Collapsed Sidebar Floating Popover Subpages */}
+                    {isCollapsed && !isOpenMobile && isCollapsedFlyoutOpen && (
+                      <div className="fixed left-20 z-50 w-64 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5 -mt-10 ml-1">
+                        <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
+                          Books of Accounts &amp; GL
+                        </div>
+                        {ACCOUNTING_SUBPAGES.map((sub) => {
+                          const SubIcon = sub.icon;
+                          const isSubActive = isActive && activeAccountingView === sub.id;
+                          return (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => {
+                                if (onSelectAccountingView) {
+                                  onSelectAccountingView(sub.id);
+                                } else {
+                                  onSelectTab('accounting');
+                                }
+                                setIsCollapsedFlyoutOpen(false);
+                              }}
+                              className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                                isSubActive
+                                  ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                                  : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <SubIcon className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                                <span className="truncate">{sub.label}</span>
+                              </div>
+                              {sub.badge && (
+                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0 ${
+                                  isSubActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                                }`}>
+                                  {sub.badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  {!isCollapsed && item.badge && (
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
-                      isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
-                    }`}>
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
+                ) : (
+                  <button
+                    id={`nav-${item.id}`}
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      if (onCloseMobile) onCloseMobile();
+                    }}
+                    title={isCollapsed ? item.label : undefined}
+                    className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
+                      isCollapsed
+                        ? 'justify-center p-3'
+                        : 'justify-between px-3 py-2.5'
+                    } ${
+                      isActive
+                        ? 'sidebar-nav-active bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                        : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <div className={`flex items-center truncate ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
+                      {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                    </div>
+                    {!isCollapsed && item.badge && (
+                      <span className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
+                        isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
+                      }`}>
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                )}
               </React.Fragment>
             );
           })}

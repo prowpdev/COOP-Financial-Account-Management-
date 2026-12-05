@@ -1,23 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  BookOpen,
   Plus,
   X,
   AlertCircle,
   CheckCircle2,
   Calendar,
-  FileSpreadsheet,
-  LayoutGrid,
-  Layers,
   Building2,
-  FileText,
-  ArrowLeftRight,
-  Landmark,
-  ArrowDownLeft,
-  ArrowUpRight,
-  DollarSign,
-  Activity,
-  Scale,
   Pencil,
   Upload
 } from 'lucide-react';
@@ -891,18 +879,31 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     return { receiptsCount, receiptsSum, disbursementsCount, disbursementsSum, jvCount };
   }, [filteredJournals]);
 
+  const currentSubpageLabel: Record<AccountingTabKey, string> = {
+    overview: 'Accounting Overview',
+    reconciliation: 'GL Reconciliation',
+    general_ledger: 'General Ledger',
+    general_journal: 'General Journal',
+    cash_receipt_journal: 'Cash Receipt Journal (CRJ)',
+    cash_disbursement_journal: 'Cash Disbursement Journal (CDJ)',
+    voucher_cards: 'Voucher Cards',
+    account_report: 'Account Ledger Report',
+    mappings: 'GL Mappings',
+    cash_banks: 'Cash & Banks'
+  };
+
   return (
     <div className="space-y-6">
       {/* Header and Branch / Action Controls */}
       <div className="bg-slate-900 rounded-2xl p-6 border border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
             <span>Cooperative Books of Accounts</span>
             <span>•</span>
-            <span className="text-slate-400">CDA Standard General Ledger & Specialized Journals</span>
+            <span className="text-slate-400">{currentSubpageLabel[viewMode] || 'General Ledger'}</span>
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight mt-1">
-            General Ledger & Cooperative Journals
+            {currentSubpageLabel[viewMode] || 'General Ledger & Cooperative Journals'}
           </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl">
             Complete cooperative accounting suite maintaining the General Ledger, General Journal, Cash Receipt Journal (CRJ), and Cash Disbursement Journal (CDJ) with double-entry balance enforcement.
@@ -950,144 +951,6 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Primary Books Navigation Bar */}
-      <div className="flex items-center overflow-x-auto pb-1 bg-slate-950 p-1.5 rounded-2xl border border-slate-800 shadow-inner gap-1.5">
-        <button
-          id="tab-accounting-overview"
-          onClick={() => navigateToView('overview')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'overview'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <Activity className="w-4 h-4 text-emerald-300" />
-          <span>Accounting Overview</span>
-        </button>
-
-        <button
-          id="tab-gl-reconciliation"
-          onClick={() => navigateToView('reconciliation')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'reconciliation'
-              ? 'bg-emerald-600 text-white shadow-md ring-1 ring-emerald-400/40'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <Scale className="w-4 h-4 text-amber-400" />
-          <span>GL Reconciliation</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">Auto</span>
-        </button>
-
-        <button
-          id="tab-general-ledger"
-          onClick={() => navigateToView('general_ledger')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'general_ledger'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>General Ledger</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/20">{flattenedLedgerLines.length}</span>
-        </button>
-
-        <button
-          id="tab-general-journal"
-          onClick={() => navigateToView('general_journal')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'general_journal'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          <span>General Journal</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/20">{filteredJournals.length}</span>
-        </button>
-
-        <button
-          id="tab-cash-receipt-journal"
-          onClick={() => navigateToView('cash_receipt_journal')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'cash_receipt_journal'
-              ? 'bg-emerald-700 text-white shadow-md ring-1 ring-emerald-400/40'
-              : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-900'
-          }`}
-        >
-          <ArrowDownLeft className="w-4 h-4 text-emerald-400" />
-          <span>Cash Receipt Journal</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">CRJ</span>
-        </button>
-
-        <button
-          id="tab-cash-disbursement-journal"
-          onClick={() => navigateToView('cash_disbursement_journal')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'cash_disbursement_journal'
-              ? 'bg-amber-700 text-white shadow-md ring-1 ring-amber-400/40'
-              : 'text-slate-400 hover:text-amber-300 hover:bg-slate-900'
-          }`}
-        >
-          <ArrowUpRight className="w-4 h-4 text-amber-400" />
-          <span>Cash Disbursement Journal</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-bold">CDJ</span>
-        </button>
-
-        <button
-          id="tab-voucher-cards"
-          onClick={() => navigateToView('voucher_cards')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'voucher_cards'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <LayoutGrid className="w-4 h-4" />
-          <span>Voucher Cards</span>
-        </button>
-
-        <button
-          id="tab-account-report"
-          onClick={() => navigateToView('account_report')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'account_report'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          <span>Account Ledger Report</span>
-        </button>
-
-        <button
-          id="tab-gl-mappings"
-          onClick={() => navigateToView('mappings')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'mappings'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <ArrowLeftRight className="w-4 h-4" />
-          <span>GL Mappings</span>
-        </button>
-
-        <button
-          id="tab-cash-banks"
-          onClick={() => navigateToView('cash_banks')}
-          className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-            viewMode === 'cash_banks'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-white hover:bg-slate-900'
-          }`}
-        >
-          <Landmark className="w-4 h-4" />
-          <span>Cash & Banks</span>
-        </button>
       </div>
 
       {successMsg && (
