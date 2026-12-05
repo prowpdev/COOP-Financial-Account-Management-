@@ -345,10 +345,11 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
         {/* Global Controls: Branch Selector, Zero-Balance Toggle, Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Branch Filter Selector */}
-          <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 hidden ">
             <Building2 className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={selectedBranch}
+              disabled
               onChange={(e) => handleBranchChange(e.target.value)}
               className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
             >

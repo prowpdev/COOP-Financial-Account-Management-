@@ -901,13 +901,14 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
         {/* Row 1: Universal Scope Controls (Shared Across All 4 Reports) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* Branch Scope */}
-          <div>
+          <div className="hidden">
             <label className="text-xs font-medium text-slate-300 mb-1 flex items-center space-x-1.5">
               <Building2 className="w-3.5 h-3.5 text-emerald-400" />
               <span>Branch Scope</span>
             </label>
             <select
               value={selectedBranch}
+              disabled
               onChange={e => handleBranchChange(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
             >

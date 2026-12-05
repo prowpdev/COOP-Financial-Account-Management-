@@ -1,4 +1,25 @@
 @import "tailwindcss";
+.overscroll-contain {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.overscroll-contain::-webkit-scrollbar {
+  width: 5px;
+}
+
+.overscroll-contain::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 20px;
+}
+
+.overscroll-contain:hover {
+  scrollbar-color: rgba(120, 120, 120, 0.3) transparent;
+}
+
+.overscroll-contain:hover::-webkit-scrollbar-thumb {
+  background: rgba(120, 120, 120, 0.3);
+}
 .hide {
   display: none !important;
 }

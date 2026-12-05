@@ -636,7 +636,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           md:sticky md:top-16 md:z-20 md:h-[calc(100dvh-4rem)] md:self-start
           transition-all duration-300 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 min-h-0
           w-72 max-w-[85vw] md:max-w-none
-          ${effectiveCollapsed ? 'md:w-20' : 'md:w-64'}
+          ${effectiveCollapsed ? 'md:w-20' : 'md:w-[18%]'}
           ${isOpenMobile ? 'max-md:translate-x-0 shadow-2xl' : 'max-md:-translate-x-full'}
         `}
       >
@@ -965,7 +965,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Footer Info Box */}
-        <div className="mt-auto p-3 border-t border-slate-800 shrink-0">
+        <div className="hidden mt-auto p-3 border-t border-slate-800 shrink-0">
           {effectiveCollapsed ? (
             <div className="flex justify-center" title="Zero Code-Change Architecture">
               <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
