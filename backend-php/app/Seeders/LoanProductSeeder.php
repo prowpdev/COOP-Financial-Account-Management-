@@ -70,6 +70,52 @@ class LoanProductSeeder
 
                 'active' => true,
             ],
+            [
+                'id' => 'lp_standard',
+                'code' => 'LP-STD',
+                'name' => 'Standard Loan',
+                'description' => 'Core cooperative standard personal & livelihood term loan using equal PMT amortization',
+                'version' => 1,
+
+                'min_amount' => 5000.00,
+                'max_amount' => 150000.00,
+
+                'min_term_months' => 3,
+                'max_term_months' => 36,
+                'default_term_months' => 12,
+
+                'annual_interest_rate' => 12.00,
+                'interest_calculation_method' => 'PMT',
+                'payment_frequency' => 'Monthly',
+
+                'grace_period_days' => 5,
+
+                'processing_fee_percentage' => 2.00,
+                'service_fee_fixed' => 250.00,
+
+                'penalty_rule_id' => 'pen_standard',
+                'penalty_rate_percentage' => 2.00,
+
+                'collateral_required' => false,
+                'guarantor_required' => true,
+
+                'gl_receivable_account_id' => 'acc_1210',
+                'gl_interest_income_account_id' => 'acc_4110',
+                'debit_account_id' => 'acc_1210',
+
+                'required_documents' => [
+                    'Valid Government ID',
+                    'Co-maker / Guarantor Form',
+                    'Proof of Income',
+                ],
+
+                'approval_workflow_id' => 'wf_loan_standard',
+
+                'effective_from' => '2025-01-01',
+                'effective_until' => null,
+
+                'active' => true,
+            ],
         ];
 
         $sql = "

@@ -696,6 +696,38 @@ export const initialSeedData: DatabaseSchema = {
       effective_until: null,
       active: true,
       branch_id: null
+    },
+    {
+      id: 'lp_standard',
+      code: 'LP-STD',
+      name: 'Standard Loan',
+      description: 'Core cooperative standard personal & livelihood term loan using equal PMT amortization',
+      version: 1,
+      min_amount: 5000,
+      max_amount: 150000,
+      min_term_months: 3,
+      max_term_months: 36,
+      default_term_months: 12,
+      annual_interest_rate: 12.0,
+      interest_calculation_method: 'PMT',
+      payment_frequency: 'Monthly',
+      grace_period_days: 5,
+      processing_fee_percentage: 2.0,
+      service_fee_fixed: 250,
+      other_fee: 100,
+      penalty_rule_id: 'pen_standard',
+      penalty_rate_percentage: 2.0,
+      collateral_required: false,
+      guarantor_required: true,
+      required_documents: ['Valid Government ID', 'Co-maker / Guarantor Form', 'Proof of Income'],
+      approval_workflow_id: 'wf_loan_standard',
+      debit_account_id: 'acc_1210',
+      gl_receivable_account_id: 'acc_1210',
+      gl_interest_income_account_id: 'acc_4110',
+      effective_from: '2025-01-01',
+      effective_until: null,
+      active: true,
+      branch_id: null
     }
   ],
 
@@ -709,6 +741,16 @@ export const initialSeedData: DatabaseSchema = {
       changed_at: '2025-01-01T00:00:00Z',
       changed_by: 'System Initializer',
       reason: 'Initial CDA compliance configuration'
+    },
+    {
+      id: 'lp_ver_std_1',
+      loan_product_id: 'lp_standard',
+      version: 1,
+      annual_interest_rate: 12.0,
+      interest_calculation_method: 'PMT',
+      changed_at: '2025-01-01T00:00:00Z',
+      changed_by: 'System Initializer',
+      reason: 'Standard Loan PMT baseline configuration'
     }
   ],
 

@@ -887,7 +887,18 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; data: any[] }>(`/loans/${loanId}/schedule`),
   getLoanLedger: (loanId: string) =>
     fetchApi<{ success: boolean; data: { loan: any; schedule: any[]; payments: any[]; ledger: any[] } }>(`/loans/${loanId}/ledger`),
-  repayLoan: (loanId: string, params: any) =>
+  repayLoan: (loanId: string, params: {
+    amount: number;
+    payment_date?: string;
+    payment_mode?: 'installment' | 'payoff';
+    cash_account_id?: string;
+    allocation_rule_id?: string;
+    performed_by?: string;
+    notes?: string;
+    loan_product_id?: string;
+    member_id?: string;
+    branch_id?: string;
+  }) =>
     fetchApi<{ success: boolean; payment: any; allocation: any; loan_updated: any; journal_entry: any }>(`/loans/${loanId}/repay`, {
       method: 'POST',
       body: JSON.stringify(params)

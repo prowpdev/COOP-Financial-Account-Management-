@@ -843,8 +843,17 @@ public function recordPayment(array $data): array
     try {
         $paymentId = 'lp_' . bin2hex(random_bytes(16));
         $loanId    = $data['loan_id'];
-        $amount    = round((float) ($data['amount_paid'] ?? 0), 2);
-        $payDate   = $data['payment_date'] ?? date('Y-m-d');
+        $amount    = round((float) ($data['amount_paid'] ?? $data['amount'] ?? 0), 2);
+        $rawPayDate = trim((string) ($data['payment_date'] ?? ''));
+        if ($rawPayDate !== '') {
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawPayDate)) {
+                throw new \InvalidArgumentException('Invalid payment date format. Use YYYY-MM-DD.');
+            }
+            $payDate = $rawPayDate;
+        } else {
+            $payDate = date('Y-m-d');
+        }
+        $paymentMode = (($data['payment_mode'] ?? 'installment') === 'payoff') ? 'payoff' : 'installment';
 
         $refNo = $data['or_number']
             ?? $data['receipt_no']
@@ -894,97 +903,150 @@ public function recordPayment(array $data): array
         $totalInterestPaid = 0.00;
         $allocations = [];
 
-        /*
-         * Calculate allocation per installment.
-         * Existing priority: interest first, then principal.
-         */
-        foreach ($unpaidSchedules as $sched) {
-            if ($remainingCash <= 0) {
-                break;
+        if ($paymentMode === 'payoff') {
+            $nextSched = $unpaidSchedules[0] ?? null;
+            $accruedInterest = $nextSched
+                ? round(max(0, (float) $nextSched['interest'] - (float) $nextSched['paid_interest']), 2)
+                : 0.00;
+            $payInterest = round(min($remainingCash, $accruedInterest), 2);
+            $remainingCash = round($remainingCash - $payInterest, 2);
+            $payPrincipal = round(min($remainingCash, max(0, (float) $loan['current_balance'])), 2);
+            $remainingCash = round($remainingCash - $payPrincipal, 2);
+
+            $totalInterestPaid = $payInterest;
+            $totalPrincipalPaid = $payPrincipal;
+
+            if ($nextSched) {
+                $allocations[] = [
+                    'schedule_id' => $nextSched['id'],
+                    'principal_amount' => $payPrincipal,
+                    'interest_amount' => $payInterest,
+                    'penalty_amount' => 0.00,
+                    'fee_amount' => 0.00,
+                    'new_paid_principal' => round((float) $nextSched['paid_principal'] + $payPrincipal, 2),
+                    'new_paid_interest' => round((float) $nextSched['paid_interest'] + $payInterest, 2),
+                    'status' => 'Paid',
+                ];
             }
 
-            $dueInterest = round(max(
-                0,
-                (float) $sched['interest']
-                    - (float) $sched['paid_interest']
-            ), 2);
+            if ($payPrincipal >= (float) $loan['current_balance'] - 0.01) {
+                foreach (array_slice($unpaidSchedules, 1) as $extraSched) {
+                    $allocations[] = [
+                        'schedule_id' => $extraSched['id'],
+                        'principal_amount' => 0.00,
+                        'interest_amount' => 0.00,
+                        'penalty_amount' => 0.00,
+                        'fee_amount' => 0.00,
+                        'new_paid_principal' => (float) $extraSched['paid_principal'],
+                        'new_paid_interest' => (float) $extraSched['paid_interest'],
+                        'status' => 'Paid',
+                    ];
+                }
+            }
+        } else {
+            /*
+             * Calculate allocation per installment (supports single & multi-installment advance payments).
+             * Existing priority: interest first, then principal.
+             */
+            foreach ($unpaidSchedules as $sched) {
+                if ($remainingCash <= 0) {
+                    break;
+                }
 
-            $duePrincipal = round(max(
-                0,
-                (float) $sched['principal']
-                    - (float) $sched['paid_principal']
-            ), 2);
+                $dueInterest = round(max(
+                    0,
+                    (float) $sched['interest']
+                        - (float) $sched['paid_interest']
+                ), 2);
 
-            $payInterest = round(
-                min($remainingCash, $dueInterest),
-                2
-            );
+                $duePrincipal = round(max(
+                    0,
+                    (float) $sched['principal']
+                        - (float) $sched['paid_principal']
+                ), 2);
 
-            $remainingCash = round(
-                $remainingCash - $payInterest,
-                2
-            );
+                $payInterest = round(
+                    min($remainingCash, $dueInterest),
+                    2
+                );
 
-            $payPrincipal = round(
-                min($remainingCash, $duePrincipal),
-                2
-            );
+                $remainingCash = round(
+                    $remainingCash - $payInterest,
+                    2
+                );
 
-            $remainingCash = round(
-                $remainingCash - $payPrincipal,
-                2
-            );
+                $payPrincipal = round(
+                    min($remainingCash, $duePrincipal),
+                    2
+                );
 
-            if ($payInterest <= 0 && $payPrincipal <= 0) {
-                continue;
+                $remainingCash = round(
+                    $remainingCash - $payPrincipal,
+                    2
+                );
+
+                if ($payInterest <= 0 && $payPrincipal <= 0) {
+                    continue;
+                }
+
+                $newPaidInterest = round(
+                    (float) $sched['paid_interest'] + $payInterest,
+                    2
+                );
+
+                $newPaidPrincipal = round(
+                    (float) $sched['paid_principal'] + $payPrincipal,
+                    2
+                );
+
+                $isPaid =
+                    $newPaidInterest >= (float) $sched['interest'] - 0.01
+                    && $newPaidPrincipal >= (float) $sched['principal'] - 0.01;
+
+                $allocations[] = [
+                    'schedule_id' => $sched['id'],
+                    'principal_amount' => $payPrincipal,
+                    'interest_amount' => $payInterest,
+                    'penalty_amount' => 0.00,
+                    'fee_amount' => 0.00,
+                    'new_paid_principal' => $newPaidPrincipal,
+                    'new_paid_interest' => $newPaidInterest,
+                    'status' => $isPaid ? 'Paid' : 'Partially Paid',
+                ];
+
+                $totalPrincipalPaid = round(
+                    $totalPrincipalPaid + $payPrincipal,
+                    2
+                );
+
+                $totalInterestPaid = round(
+                    $totalInterestPaid + $payInterest,
+                    2
+                );
             }
 
-            $newPaidInterest = round(
-                (float) $sched['paid_interest'] + $payInterest,
-                2
-            );
-
-            $newPaidPrincipal = round(
-                (float) $sched['paid_principal'] + $payPrincipal,
-                2
-            );
-
-            $isPaid =
-                $newPaidInterest >= (float) $sched['interest'] - 0.01
-                && $newPaidPrincipal >= (float) $sched['principal'] - 0.01;
-
-            $allocations[] = [
-                'schedule_id' => $sched['id'],
-                'principal_amount' => $payPrincipal,
-                'interest_amount' => $payInterest,
-                'penalty_amount' => 0.00,
-                'fee_amount' => 0.00,
-                'new_paid_principal' => $newPaidPrincipal,
-                'new_paid_interest' => $newPaidInterest,
-                'status' => $isPaid ? 'Paid' : 'Partially Paid',
-            ];
-
-            $totalPrincipalPaid = round(
-                $totalPrincipalPaid + $payPrincipal,
-                2
-            );
-
-            $totalInterestPaid = round(
-                $totalInterestPaid + $payInterest,
-                2
-            );
+            // Apply extra advance principal curtailment up to remaining balance
+            if ($remainingCash > 0.009) {
+                $remainingPrincipalCapacity = round(max(0, (float) $loan['current_balance'] - $totalPrincipalPaid), 2);
+                if ($remainingCash > $remainingPrincipalCapacity + 0.01) {
+                    throw new \InvalidArgumentException(
+                        'Payment exceeds outstanding loan balance by '
+                        . number_format($remainingCash - $remainingPrincipalCapacity, 2)
+                        . '.'
+                    );
+                }
+                $extraPrincipal = round(min($remainingCash, $remainingPrincipalCapacity), 2);
+                $totalPrincipalPaid = round($totalPrincipalPaid + $extraPrincipal, 2);
+                $remainingCash = round($remainingCash - $extraPrincipal, 2);
+                if (!empty($allocations)) {
+                    $lastIdx = count($allocations) - 1;
+                    $allocations[$lastIdx]['principal_amount'] = round($allocations[$lastIdx]['principal_amount'] + $extraPrincipal, 2);
+                    $allocations[$lastIdx]['new_paid_principal'] = round($allocations[$lastIdx]['new_paid_principal'] + $extraPrincipal, 2);
+                }
+            }
         }
 
-        // Reject any amount that cannot be allocated.
-        if ($remainingCash > 0.009) {
-            throw new \InvalidArgumentException(
-                'Payment exceeds outstanding scheduled principal and interest by '
-                . number_format($remainingCash, 2)
-                . '. Handle advance payments, penalties, or fees separately.'
-            );
-        }
-
-        if (empty($allocations)) {
+        if ($totalPrincipalPaid <= 0 && $totalInterestPaid <= 0) {
             throw new \InvalidArgumentException(
                 'No outstanding installment amounts are available for payment.'
             );
@@ -1103,10 +1165,17 @@ public function recordPayment(array $data): array
         // 4.5 Create manual Journal
         $data['payPrincipal'] = $totalPrincipalPaid;
         $data['payInterest'] = $totalInterestPaid;
+        $data['amount'] = $amount;
+        $data['payment_date'] = $payDate;
+        $data['member_id'] = $loan['member_id'];
+        $data['branch_id'] = $data['branch_id'] ?? $loan['branch_id'];
+        $data['loan_product_id'] = $data['loan_product_id'] ?? $loan['loan_product_id'];
+        $data['cash_account_id'] = $cashAccountId;
+        $data['performed_by'] = $receivedBy;
         $data['voucher_type'] = "OR";
-        $data['description'] = $data['description'];
+        $data['description'] = $data['description'] ?? ($data['notes'] ?? "Loan payment {$refNo} for {$loan['loan_account_no']}");
         $data['transaction_type'] = "payment";
-     
+
         $this->loanDisburseAndPayment($data);
         // print_r($data);
         // return [];
@@ -2692,52 +2761,64 @@ public function adjustPayment(string $paymentId, array $data): array
         $gl_receivable_account_id = $accountingMapping['gl_receivable_account_id'];
         $interestAccountId = $accountingMapping['gl_interest_income_account_id'];
 
-        if( $data['transaction_type'] === "payment"){
-            
-            $data['lines'] = [
+        $isPayment = ($data['transaction_type'] ?? '') === "payment";
+        $memberId = $data['member_id'] ?? null;
+        $payPrincipal = (float) ($data['payPrincipal'] ?? 0);
+        $payInterest = (float) ($data['payInterest'] ?? 0);
+
+        if ($isPayment) {
+            $lines = [
                 [
                     'account_id' => $debitAccountId,
-                    'debit' => (float) $data['amount'],
+                    'debit' => (float) ($data['amount'] ?? $data['amount_paid'] ?? ($payPrincipal + $payInterest)),
                     'credit' => 0,
-                    'subsidiary_type' => 'Member',
-                    'subsidiary_id' => $data['member_id'],
-                ],    
-                [
+                    'subsidiary_type' => $memberId ? 'Member' : null,
+                    'subsidiary_id' => $memberId,
+                ],
+            ];
+            if ($payPrincipal > 0) {
+                $lines[] = [
                     'account_id' => $gl_receivable_account_id,
                     'debit' => 0,
-                    'credit' => (float) $data['payPrincipal'],
-                ],
-                [
+                    'credit' => $payPrincipal,
+                ];
+            }
+            if ($payInterest > 0) {
+                $lines[] = [
                     'account_id' => $interestAccountId,
                     'debit' => 0,
-                    'credit' => (float) $data['payInterest'],
-                ],
-                
-            ];
-        }else{
+                    'credit' => $payInterest,
+                ];
+            }
+            $data['lines'] = $lines;
+        } else {
             $data['lines'] = [
                 [
                     'account_id' => $gl_receivable_account_id,
-                    'debit' => (float) $data['approved_amount'],
+                    'debit' => (float) ($data['approved_amount'] ?? $data['principal_amount'] ?? 0),
                     'credit' => 0,
                 ],
                 [
                     'account_id' => $debitAccountId,
                     'debit' => 0,
-                    'credit' => (float) $data['approved_amount'],
+                    'credit' => (float) ($data['approved_amount'] ?? $data['principal_amount'] ?? 0),
                     'subsidiary_type' => 'Cash',
-                    'subsidiary_id' => $data['cash_account_id'],
+                    'subsidiary_id' => $data['cash_account_id'] ?? 'cash_01',
                 ],
             ];
-        };
+        }
+        $postingDate = $isPayment
+            ? ($data['payment_date'] ?? date('Y-m-d'))
+            : ($data['disbursement_date'] ?? date('Y-m-d'));
+
         $journalEntryData = [
-            'posting_date' => $data['disbursement_date'],
-            'branch_id' => $data['branch_id'],
-            'description' => $data['description'],
-            'member_id' => $data['member_id'],
-            'voucher_type' => $data['voucher_type'],
+            'posting_date' => $postingDate,
+            'branch_id' => $data['branch_id'] ?? 'branch_tar',
+            'description' => $data['description'] ?? ($isPayment ? 'Loan Repayment' : 'Loan Disbursement'),
+            'member_id' => $memberId,
+            'voucher_type' => $data['voucher_type'] ?? ($isPayment ? 'OR' : 'CD'),
             'lines' => $data['lines'],
-            'performed_by' => $data['reviewed_by'],
+            'performed_by' => $data['performed_by'] ?? $data['reviewed_by'] ?? 'System',
         ];
 
         return $this->accounting->postCreateJournalEntry($journalEntryData);

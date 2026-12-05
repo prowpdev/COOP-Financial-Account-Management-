@@ -25,8 +25,26 @@ try {
   if (modifiedCoa) {
     db.save();
   }
+
+  const currentProducts = db.getTable('loan_products') || [];
+  const existingProdIds = new Set(currentProducts.map(p => p.id));
+  const existingProdCodes = new Set(currentProducts.map(p => p.code));
+  let modifiedProds = false;
+  for (const seedProd of initialSeedData.loan_products) {
+    if (
+      seedProd.id === 'lp_standard' &&
+      !existingProdIds.has(seedProd.id) &&
+      !existingProdCodes.has(seedProd.code)
+    ) {
+      currentProducts.push(seedProd);
+      modifiedProds = true;
+    }
+  }
+  if (modifiedProds) {
+    db.save();
+  }
 } catch (e) {
-  console.error('Error synchronizing chart of accounts with seed:', e);
+  console.error('Error synchronizing chart of accounts and loan products with seed:', e);
 }
 
 // Helper: Extract effective branch_id scoping from query params or headers
@@ -4154,6 +4172,8 @@ const handleCreateLoanApplication = (req: Request, res: Response) => {
     term_months,
     branch_id,
     purpose,
+    guarantor_name,
+    collateral_description,
     performed_by
   } = req.body;
 
@@ -4231,6 +4251,8 @@ const handleCreateLoanApplication = (req: Request, res: Response) => {
     applied_amount: principal,
     term_months: term,
     purpose: purpose || 'Cooperative Credit Facility Application',
+    guarantor_name: guarantor_name || null,
+    collateral_description: collateral_description || null,
     processing_fee: procFee,
     service_fee: servFee,
     other_fee: otherFee,
@@ -4432,6 +4454,10 @@ const handleLoanOriginate = (req: Request, res: Response) => {
     branch_id,
     performed_by,
     disbursement_date,
+    first_due_date,
+    purpose,
+    guarantor_name,
+    collateral_description,
     notes
   } = req.body;
 
@@ -4546,7 +4572,8 @@ const handleLoanOriginate = (req: Request, res: Response) => {
   const netDisbursed = Math.max(0, Number((principal - totalFees).toFixed(2)));
 
   // 8. Dynamic schedule calculation
-  const today = disbursement_date || new Date().toISOString().split('T')[0];
+  const isValidIsoDate = (val: any) => typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val) && !Number.isNaN(new Date(`${val}T00:00:00Z`).getTime());
+  const today = isValidIsoDate(disbursement_date) ? disbursement_date : new Date().toISOString().split('T')[0];
   const schedResult = InterestCalculationService.calculateSchedule({
     principal,
     annual_rate: rate,
@@ -4559,6 +4586,19 @@ const handleLoanOriginate = (req: Request, res: Response) => {
     service_fee: servFee,
     other_fee: otherFee
   });
+
+  if (isValidIsoDate(first_due_date) && schedResult.schedule.length > 0) {
+    const baseFirst = new Date(`${schedResult.schedule[0].due_date}T00:00:00Z`);
+    const targetFirst = new Date(`${first_due_date}T00:00:00Z`);
+    const diffMs = targetFirst.getTime() - baseFirst.getTime();
+    if (diffMs !== 0) {
+      for (const item of schedResult.schedule) {
+        const d = new Date(`${item.due_date}T00:00:00Z`);
+        d.setTime(d.getTime() + diffMs);
+        item.due_date = d.toISOString().split('T')[0];
+      }
+    }
+  }
 
   const loanNo = NumberingService.getNextNumber('LN', branch ? branch.code : 'TAR');
   const loanId = `loan_${Date.now()}`;
@@ -4631,7 +4671,10 @@ const handleLoanOriginate = (req: Request, res: Response) => {
     total_fees_paid: totalFees,
     approved_by: loanApp?.reviewed_by || `${requiredRole} (${performed_by || 'System'})`,
     approved_date: loanApp?.reviewed_date || today,
-    notes: notes || loanApp?.purpose || undefined
+    purpose: purpose || loanApp?.purpose || undefined,
+    guarantor_name: guarantor_name || loanApp?.guarantor_name || undefined,
+    collateral_description: collateral_description || loanApp?.collateral_description || undefined,
+    notes: notes || purpose || loanApp?.purpose || undefined
   };
 
   db.insert('loans', newLoan);
@@ -4722,6 +4765,78 @@ router.get('/loans/:id', (req: Request, res: Response) => {
     }
   });
 });
+
+// Update Loan Status / Metadata
+const handleUpdateLoan = (req: Request, res: Response) => {
+  const { id } = req.params;
+  const loans = db.getTable('loans') || [];
+  const loan = loans.find(l => l.id === id || l.loan_account_no === id);
+  if (!loan) {
+    return res.status(404).json({ success: false, error: 'Loan account not found' });
+  }
+
+  const allowedStatuses = new Set([
+    'Draft',
+    'Submitted',
+    'Pending',
+    'Under Review',
+    'Approved',
+    'Rejected',
+    'Released',
+    'Active',
+    'Past Due',
+    'Restructured',
+    'Fully Paid'
+  ]);
+
+  const {
+    status,
+    notes,
+    guarantor_name,
+    collateral_description,
+    purpose,
+    first_due_date,
+    disbursement_date,
+    performed_by
+  } = req.body || {};
+
+  const prevStatus = loan.status;
+  if (status !== undefined && status !== '') {
+    if (!allowedStatuses.has(String(status))) {
+      return res.status(400).json({ success: false, error: `Invalid loan status: ${status}` });
+    }
+    loan.status = String(status);
+  }
+  if (notes !== undefined) loan.notes = notes;
+  if (guarantor_name !== undefined) loan.guarantor_name = guarantor_name;
+  if (collateral_description !== undefined) loan.collateral_description = collateral_description;
+  if (purpose !== undefined) loan.purpose = purpose;
+  if (typeof first_due_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first_due_date)) {
+    loan.first_due_date = first_due_date;
+  }
+  if (typeof disbursement_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(disbursement_date)) {
+    loan.disbursement_date = disbursement_date;
+  }
+  loan.updated_at = new Date().toISOString();
+
+  db.update('loans', (l: any) => l.id === loan.id, () => loan);
+
+  db.recordAudit(
+    `Loan Updated: ${loan.loan_account_no}`,
+    `Status: ${prevStatus}`,
+    `Status: ${loan.status}`,
+    performed_by || 'Loan Officer',
+    notes || 'Loan record updated'
+  );
+
+  res.json({
+    success: true,
+    data: loan,
+    message: `Loan ${loan.loan_account_no} updated successfully.`
+  });
+};
+
+router.put(['/loan/:id', '/loans/:id'], handleUpdateLoan);
 
 // Dedicated Loan Amortization Schedule Endpoint
 router.get('/loans/:id/schedule', (req: Request, res: Response) => {
@@ -4840,7 +4955,11 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
 
   const payments = (db.getTable('loan_payments') || [])
     .filter((p: any) => p.loan_id === loanId && p.status !== 'Voided')
-    .sort((a: any, b: any) => new Date(a.payment_date).getTime() - new Date(b.payment_date).getTime());
+    .sort((a: any, b: any) => {
+      const dateDiff = new Date(a.payment_date).getTime() - new Date(b.payment_date).getTime();
+      if (dateDiff !== 0) return dateDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
 
   const allocations = (db.getTable('loan_payment_allocations') || [])
     .filter((a: any) => a.loan_id === loanId);
@@ -4862,6 +4981,7 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
     let remPenalty = alloc ? Number(alloc.penalty_amount || 0) : Number(pmt.penalty_amount || 0);
 
     for (const sched of schedules) {
+      let touchedThisSched = false;
       // Allocate Interest
       if (remInterest > 0.009) {
         const interestDue = Math.max(0, Number((Number(sched.interest) - Number(sched.paid_interest)).toFixed(2)));
@@ -4869,6 +4989,7 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
           const allocInt = Math.min(remInterest, interestDue);
           sched.paid_interest = Number((Number(sched.paid_interest) + allocInt).toFixed(2));
           remInterest = Number((remInterest - allocInt).toFixed(2));
+          touchedThisSched = true;
         }
       }
 
@@ -4879,6 +5000,7 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
           const allocPrin = Math.min(remPrincipal, principalDue);
           sched.paid_principal = Number((Number(sched.paid_principal) + allocPrin).toFixed(2));
           remPrincipal = Number((remPrincipal - allocPrin).toFixed(2));
+          touchedThisSched = true;
         }
       }
 
@@ -4886,6 +5008,7 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
       if (remPenalty > 0.009) {
         sched.paid_penalty = Number(((Number(sched.paid_penalty) || 0) + remPenalty).toFixed(2));
         remPenalty = 0;
+        touchedThisSched = true;
       }
 
       // Check Installment Status
@@ -4893,7 +5016,9 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
                      Number(sched.paid_interest) >= Number(sched.interest) - 0.009;
       if (isPaid) {
         sched.status = 'Paid';
-        sched.paid_date = sched.paid_date || pmt.payment_date;
+        if (touchedThisSched || !sched.paid_date) {
+          sched.paid_date = pmt.payment_date;
+        }
       } else if (Number(sched.paid_principal) > 0.009 || Number(sched.paid_interest) > 0.009) {
         sched.status = 'Partially Paid';
         sched.paid_date = sched.paid_date || pmt.payment_date;
@@ -4939,6 +5064,14 @@ function recalculateLoanAmortizationAndBalance(loanId: string) {
 
   if (loan.current_balance <= 0.009) {
     loan.status = 'Fully Paid';
+    // Ensure remaining schedules reflect full settlement on early payoff
+    for (const sched of schedules) {
+      if (sched.status !== 'Paid') {
+        sched.status = 'Paid';
+        sched.paid_date = sched.paid_date || payments[payments.length - 1]?.payment_date || new Date().toISOString().split('T')[0];
+        db.update('loan_amortization_schedules', (s: any) => s.id === sched.id, () => sched);
+      }
+    }
   } else if (loan.status === 'Fully Paid') {
     loan.status = 'Active';
   }
@@ -4955,6 +5088,8 @@ router.post('/loans/:id/repay', (req: Request, res: Response) => {
     cash_account_id,
     allocation_rule_id,
     performed_by,
+    payment_date,
+    payment_mode,
     notes
   } = req.body;
 
@@ -4966,63 +5101,142 @@ router.post('/loans/:id/repay', (req: Request, res: Response) => {
   }
 
   const paymentAmount = Number(Number(amount).toFixed(2));
-  if (paymentAmount <= 0) {
+  if (isNaN(paymentAmount) || paymentAmount <= 0) {
     return res.status(400).json({ success: false, error: 'Payment amount must be greater than zero' });
   }
 
-  const repayDedupKey = `repay_${loan.id}_${paymentAmount}`;
+  const systemToday = new Date().toISOString().split('T')[0];
+  let effectivePaymentDate = systemToday;
+  if (payment_date !== undefined && payment_date !== null && String(payment_date).trim() !== '') {
+    const trimmedDate = String(payment_date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) {
+      return res.status(400).json({ success: false, error: 'Invalid payment date format. Use YYYY-MM-DD.' });
+    }
+    const parsedDate = new Date(`${trimmedDate}T00:00:00Z`);
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().split('T')[0] !== trimmedDate) {
+      return res.status(400).json({ success: false, error: 'Invalid calendar payment date.' });
+    }
+    effectivePaymentDate = trimmedDate;
+  }
+
+  const repayDedupKey = `repay_${loan.id}_${paymentAmount}_${effectivePaymentDate}`;
   if (checkDuplicateTransaction(repayDedupKey, 3500)) {
     return res.status(409).json({
       success: false,
-      error: 'Duplicate loan repayment prevented. A payment of this amount is already being processed.'
+      error: 'Duplicate loan repayment prevented. A payment with this amount and date is already being processed.'
     });
   }
 
-  // Find next unpaid installment
-  const schedules = (db.getTable('loan_amortization_schedules') || []).filter(s => s.loan_id === loan.id && s.status !== 'Paid');
+  // Find unpaid installments in order
+  const schedules = (db.getTable('loan_amortization_schedules') || [])
+    .filter(s => s.loan_id === loan.id && s.status !== 'Paid')
+    .sort((a, b) => a.installment_no - b.installment_no);
   const nextInstallment = schedules[0];
 
-  const duePrincipal = nextInstallment
-    ? Math.max(0, Number((Number(nextInstallment.principal) - Number(nextInstallment.paid_principal || 0)).toFixed(2)))
-    : Number(loan.current_balance);
-  const dueInterest = nextInstallment
-    ? Math.max(0, Number((Number(nextInstallment.interest) - Number(nextInstallment.paid_interest || 0)).toFixed(2)))
-    : 0;
-  const duePenalty = 0;
-  const dueFee = 0;
-
-  // Run dynamic payment allocation service (Req 8)
-  const allocation = PaymentAllocationService.allocatePayment(
-    paymentAmount,
-    {
-      due_penalty: duePenalty,
-      due_interest: dueInterest,
-      due_fee: dueFee,
-      due_principal: duePrincipal
-    },
-    allocation_rule_id
+  const isPayoffMode = payment_mode === 'payoff';
+  const isAdvancePayment = Boolean(
+    (nextInstallment && effectivePaymentDate < nextInstallment.due_date) ||
+    effectivePaymentDate > systemToday
   );
+
+  // Allocate across single, multi-installment advance, or early full-payoff
+  let penaltyAllocated = 0;
+  let interestAllocated = 0;
+  let feeAllocated = 0;
+  let principalAllocated = 0;
+  let appliedOrder: string[] = ['Penalty', 'Interest', 'Fees', 'Principal'];
+
+  if (isPayoffMode) {
+    const accruedInterest = nextInstallment
+      ? Math.max(0, Number((Number(nextInstallment.interest) - Number(nextInstallment.paid_interest || 0)).toFixed(2)))
+      : 0;
+    const payoffPrincipal = Math.max(0, Number(Number(loan.current_balance || 0).toFixed(2)));
+    const allocation = PaymentAllocationService.allocatePayment(
+      paymentAmount,
+      {
+        due_penalty: 0,
+        due_interest: accruedInterest,
+        due_fee: 0,
+        due_principal: payoffPrincipal
+      },
+      allocation_rule_id
+    );
+    penaltyAllocated = allocation.penalty_allocated;
+    interestAllocated = allocation.interest_allocated;
+    feeAllocated = allocation.fee_allocated;
+    principalAllocated = allocation.principal_allocated;
+    appliedOrder = allocation.applied_order;
+  } else if (schedules.length > 0) {
+    let remainingCash = paymentAmount;
+    for (const sched of schedules) {
+      if (remainingCash <= 0.009) break;
+      const schedDuePrincipal = Math.max(0, Number((Number(sched.principal) - Number(sched.paid_principal || 0)).toFixed(2)));
+      const schedDueInterest = Math.max(0, Number((Number(sched.interest) - Number(sched.paid_interest || 0)).toFixed(2)));
+      if (schedDuePrincipal <= 0 && schedDueInterest <= 0) continue;
+
+      const stepDueTotal = Number((schedDuePrincipal + schedDueInterest).toFixed(2));
+      const stepCash = Math.min(remainingCash, stepDueTotal);
+
+      const stepAlloc = PaymentAllocationService.allocatePayment(
+        stepCash,
+        {
+          due_penalty: 0,
+          due_interest: schedDueInterest,
+          due_fee: 0,
+          due_principal: schedDuePrincipal
+        },
+        allocation_rule_id
+      );
+
+      penaltyAllocated = Number((penaltyAllocated + stepAlloc.penalty_allocated).toFixed(2));
+      interestAllocated = Number((interestAllocated + stepAlloc.interest_allocated).toFixed(2));
+      feeAllocated = Number((feeAllocated + stepAlloc.fee_allocated).toFixed(2));
+      principalAllocated = Number((principalAllocated + stepAlloc.principal_allocated).toFixed(2));
+      appliedOrder = stepAlloc.applied_order;
+      remainingCash = Number((remainingCash - stepCash).toFixed(2));
+    }
+
+    // Any extra amount above scheduled installments reduces remaining principal directly
+    if (remainingCash > 0.009) {
+      principalAllocated = Number((principalAllocated + remainingCash).toFixed(2));
+    }
+  } else {
+    const allocation = PaymentAllocationService.allocatePayment(
+      paymentAmount,
+      {
+        due_penalty: 0,
+        due_interest: 0,
+        due_fee: 0,
+        due_principal: Number(loan.current_balance || 0)
+      },
+      allocation_rule_id
+    );
+    penaltyAllocated = allocation.penalty_allocated;
+    interestAllocated = allocation.interest_allocated;
+    feeAllocated = allocation.fee_allocated;
+    principalAllocated = allocation.principal_allocated;
+    appliedOrder = allocation.applied_order;
+  }
 
   const branches = db.getTable('branches');
   const branch = branches.find(b => b.id === loan.branch_id) || branches[0];
   const receiptNo = NumberingService.getNextNumber('OR', branch.code);
   const pmtId = `pmt_${Date.now()}`;
-  const today = new Date().toISOString().split('T')[0];
 
-  // Post to Accounting Engine (Req 27)
+  // Post to Accounting Engine (Req 27) using selected payment date
   const postResult = AccountingEngine.post({
     transaction_type: 'LOAN_PAYMENT',
-    posting_date: today,
+    posting_date: effectivePaymentDate,
     branch_id: branch.id,
     reference_id: receiptNo,
-    description: `Loan payment ${receiptNo} for ${loan.loan_account_no}`,
+    description: `${isAdvancePayment ? 'Advance ' : ''}Loan payment ${receiptNo} for ${loan.loan_account_no} (${effectivePaymentDate})`,
     performed_by: performed_by || 'Cashier',
     cash_account_id: cash_account_id || 'cash_01',
     amount_breakdown: {
-      principal: allocation.principal_allocated,
-      interest: allocation.interest_allocated,
-      penalty: allocation.penalty_allocated,
-      fees: allocation.fee_allocated,
+      principal: principalAllocated,
+      interest: interestAllocated,
+      penalty: penaltyAllocated,
+      fees: feeAllocated,
       total: paymentAmount
     },
     subsidiary: {
@@ -5044,17 +5258,19 @@ router.post('/loans/:id/repay', (req: Request, res: Response) => {
     loan_account_no: loan.loan_account_no,
     member_id: loan.member_id,
     branch_id: loan.branch_id,
-    payment_date: today,
+    payment_date: effectivePaymentDate,
     total_amount: paymentAmount,
     amount: paymentAmount,
-    principal_amount: allocation.principal_allocated,
-    interest_amount: allocation.interest_allocated,
-    penalty_amount: allocation.penalty_allocated,
-    fee_amount: allocation.fee_allocated,
+    principal_amount: principalAllocated,
+    interest_amount: interestAllocated,
+    penalty_amount: penaltyAllocated,
+    fee_amount: feeAllocated,
     cash_account_id: cash_account_id || 'cash_01',
     received_by: performed_by || 'Cashier',
     journal_entry_id: postResult.journal_entry?.id || null,
-    notes: notes || `Installment payment for ${loan.loan_account_no}`
+    is_advance_payment: isAdvancePayment,
+    payment_mode: isPayoffMode ? 'payoff' : 'installment',
+    notes: notes || `${isAdvancePayment ? 'Advance installment payment' : 'Installment payment'} for ${loan.loan_account_no}`
   };
   db.insert('loan_payments', paymentRecord);
 
@@ -5063,16 +5279,24 @@ router.post('/loans/:id/repay', (req: Request, res: Response) => {
     id: `alloc_${pmtId}`,
     payment_id: pmtId,
     loan_id: loan.id,
-    penalty_amount: allocation.penalty_allocated,
-    interest_amount: allocation.interest_allocated,
-    fee_amount: allocation.fee_allocated,
-    principal_amount: allocation.principal_allocated,
-    allocation_order_applied: allocation.applied_order
+    penalty_amount: penaltyAllocated,
+    interest_amount: interestAllocated,
+    fee_amount: feeAllocated,
+    principal_amount: principalAllocated,
+    allocation_order_applied: appliedOrder
   };
   db.insert('loan_payment_allocations', allocRecord);
 
   // Recalculate full amortization schedules and running balances atomically
   const updatedLoan = recalculateLoanAmortizationAndBalance(loan.id) || loan;
+
+  db.recordAudit(
+    `Loan Repayment ${receiptNo}: ${loan.loan_account_no}`,
+    `Bal: ₱${Number(loan.current_balance || 0).toLocaleString()}`,
+    `Paid ₱${paymentAmount.toLocaleString()} on ${effectivePaymentDate}${isAdvancePayment ? ' (Advance)' : ''}`,
+    performed_by || 'Cashier',
+    paymentRecord.notes
+  );
 
   res.json({
     success: true,
@@ -11481,7 +11705,7 @@ router.post('/member-portal/:memberId/pay-share-capital', (req: Request, res: Re
 // Member Action: Pay Loan Installment
 router.post('/member-portal/:memberId/loan-payment', (req: Request, res: Response) => {
   const { memberId } = req.params;
-  const { loan_id, amount, notes } = req.body;
+  const { loan_id, amount, notes, payment_date } = req.body;
   const payAmount = Number(amount);
 
   const loans = db.getTable('loans') || [];
@@ -11493,7 +11717,9 @@ router.post('/member-portal/:memberId/loan-payment', (req: Request, res: Respons
   const schedules = (db.getTable('loan_amortization_schedules') || []).filter(s => s.loan_id === loan.id);
   const nextUnpaid = schedules.find(s => s.status !== 'Paid');
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = (typeof payment_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payment_date.trim()))
+    ? payment_date.trim()
+    : new Date().toISOString().split('T')[0];
   const members = db.getTable('members') || [];
   const member = members.find(m => m.id === memberId || m.member_no === memberId);
   const branchCode = member?.branch_id === 'branch_con' ? 'CON' : member?.branch_id === 'branch_cap' ? 'CAP' : 'TAR';

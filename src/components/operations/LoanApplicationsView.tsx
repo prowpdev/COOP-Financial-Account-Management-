@@ -69,7 +69,9 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
     branch_id: '',
     applied_amount: 30000,
     term_months: 12,
-    purpose: ''
+    purpose: '',
+    guarantor_name: '',
+    collateral_description: ''
   });
   const [approveForm, setApproveForm] = useState({
     approved_amount: 0,
@@ -338,16 +340,29 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
       return;
     }
 
+    const selectedProd = loanProducts.find(p => p.id === newAppForm.loan_product_id);
+    if (selectedProd?.guarantor_required && !newAppForm.guarantor_name.trim()) {
+      setFormError(`Co-maker / Guarantor name is required for ${selectedProd.name}.`);
+      return;
+    }
+    if (selectedProd?.collateral_required && !newAppForm.collateral_description.trim()) {
+      setFormError(`Collateral details are required for ${selectedProd.name}.`);
+      return;
+    }
+
     setIsSubmitting(true);
     setFormError(null);
     try {
       const res = await api.applyLoanApplication({
         member_id: newAppForm.member_id,
         loan_product_id: newAppForm.loan_product_id,
-        branch_id: newAppForm.branch_id || selectedBranch !== 'all' ? selectedBranch : undefined,
+        branch_id: newAppForm.branch_id || (selectedBranch !== 'all' ? selectedBranch : undefined),
         applied_amount: Number(newAppForm.applied_amount),
         term_months: Number(newAppForm.term_months),
-        purpose: newAppForm.purpose
+        purpose: newAppForm.purpose,
+        guarantor_name: newAppForm.guarantor_name.trim() || undefined,
+        collateral_description: newAppForm.collateral_description.trim() || undefined,
+        performed_by: currentUser.name
       });
 
       if (res.data?.success === false) {
@@ -355,16 +370,18 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
         return;
       }
 
-      const appNo = res.data?.data?.application_no || 'New Application';
+      const appNo = res.data?.data?.application_no || (res as any).data?.application_no || 'New Application';
       showNotice(`Loan application ${appNo} submitted successfully. Status is now PENDING Credit Committee review.`);
       setIsNewAppModalOpen(false);
       setNewAppForm({
         member_id: members[0]?.id || '',
-        loan_product_id: loanProducts[0]?.id || '',
+        loan_product_id: loanProducts.find(p => p.code === 'LP-STD' && p.active)?.id || loanProducts[0]?.id || '',
         branch_id: '',
         applied_amount: 30000,
         term_months: 12,
-        purpose: ''
+        purpose: '',
+        guarantor_name: '',
+        collateral_description: ''
       });
       await loadData();
     } catch (err: any) {
@@ -485,18 +502,28 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
             <span>Refresh</span>
           </button>
-{/* 
           <button
             id="btn-new-loan-application"
             onClick={() => {
               setFormError(null);
+              const stdProd = loanProducts.find(p => (p.code === 'LP-STD' || p.id === 'lp_standard') && p.active)
+                || loanProducts.find(p => p.active)
+                || loanProducts[0];
+              if (stdProd) {
+                setNewAppForm(prev => ({
+                  ...prev,
+                  loan_product_id: prev.loan_product_id || stdProd.id,
+                  term_months: prev.term_months || stdProd.default_term_months || 12,
+                  applied_amount: prev.applied_amount || stdProd.min_amount || 10000
+                }));
+              }
               setIsNewAppModalOpen(true);
             }}
             className="flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>+ New Loan Application</span>
-          </button> */}
+            <span>New Loan Application</span>
+          </button>
         </div>
       </div>
 
@@ -935,22 +962,75 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
                 />
               </div>
 
+              {/* Guarantor & Collateral Requirements (Standard / Product-Aware) */}
+              {(() => {
+                const selectedProd = loanProducts.find(p => p.id === newAppForm.loan_product_id);
+                const needsGuarantor = Boolean(selectedProd?.guarantor_required);
+                const needsCollateral = Boolean(selectedProd?.collateral_required);
+                if (!needsGuarantor && !needsCollateral) return null;
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {needsGuarantor && (
+                      <div>
+                        <label className="block text-slate-300 font-semibold mb-1">
+                          Co-Maker / Guarantor Name <span className="text-emerald-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Full name of member co-maker..."
+                          value={newAppForm.guarantor_name}
+                          onChange={e => setNewAppForm({ ...newAppForm, guarantor_name: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+                        />
+                      </div>
+                    )}
+                    {needsCollateral && (
+                      <div>
+                        <label className="block text-slate-300 font-semibold mb-1">
+                          Collateral / Chattel Details <span className="text-emerald-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Property, chattel, or deposit holdout details..."
+                          value={newAppForm.collateral_description}
+                          onChange={e => setNewAppForm({ ...newAppForm, collateral_description: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Live Calculator Preview */}
               {(() => {
                 const prod = loanProducts.find(p => p.id === newAppForm.loan_product_id);
                 if (!prod) return null;
                 const apr = Number(prod.annual_interest_rate || 12);
                 const principal = Number(newAppForm.applied_amount || 0);
-                const term = Number(newAppForm.term_months || 12);
-                const estInterest = (principal * (apr / 100) * (term / 12));
-                const estTotal = principal + estInterest;
-                const estMonthly = term > 0 ? estTotal / term : 0;
+                const term = Math.max(1, Number(newAppForm.term_months || 12));
+                const methodNorm = String(prod.interest_calculation_method || '').trim().toLowerCase();
+                const isAmortized = methodNorm === 'pmt' || methodNorm.startsWith('pmt') || methodNorm === 'diminishing balance' || methodNorm === 'equal amortization' || methodNorm === 'annuity';
+                const r = (apr / 100) / 12;
+                let estMonthly = 0;
+                let estInterest = 0;
+                if (isAmortized && r > 0) {
+                  estMonthly = (principal * r) / (1 - Math.pow(1 + r, -term));
+                  estInterest = Math.max(0, (estMonthly * term) - principal);
+                } else {
+                  estInterest = principal * (apr / 100) * (term / 12);
+                  estMonthly = (principal + estInterest) / term;
+                }
 
                 return (
                   <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
-                    <div className="text-[11px] font-bold text-slate-400 uppercase flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Estimated Amortization Preview</span>
+                    <div className="text-[11px] font-bold text-slate-400 uppercase flex items-center justify-between gap-1.5">
+                      <span className="flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Estimated Amortization Preview ({prod.interest_calculation_method})</span>
+                      </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <div>
