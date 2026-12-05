@@ -26,9 +26,27 @@ class ReportService
      */
     public function getTrialBalance(
         ?string $asOfDate = null,
-        ?string $branchId = null
+        ?string $branchId = null,
+        ?string $startDate = null,
+        ?string $endDate = null,
+        ?string $periodId = null,
+        ?string $fiscalYear = null
     ): array {
-        $asOfDate = $asOfDate ?? date('Y-m-d');
+        $period = null;
+        if (!empty($periodId) && $periodId !== 'all') {
+            $periodStmt = $this->db->prepare("SELECT * FROM accounting_periods WHERE id = :id LIMIT 1");
+            $periodStmt->execute(['id' => $periodId]);
+            $period = $periodStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
+
+        $effectiveStart = !empty($startDate) ? $startDate : ($period['start_date'] ?? null);
+        $effectiveEnd = !empty($endDate) ? $endDate : ($period['end_date'] ?? null);
+
+        if (empty($effectiveStart) && empty($effectiveEnd) && !empty($fiscalYear) && $fiscalYear !== 'all') {
+            $fy = trim($fiscalYear);
+            $effectiveStart = "{$fy}-01-01";
+            $effectiveEnd = "{$fy}-12-31";
+        }
 
         /*
      * Get all Chart of Accounts.
@@ -45,7 +63,7 @@ class ReportService
         $accounts = $coaStmt->fetchAll(PDO::FETCH_ASSOC);
 
         /*
-     * Get posted journal lines up to the reporting date.
+     * Get posted journal lines matching the period / fiscal year / date range.
      * Optionally filter by branch.
      */
         $sql = "
@@ -57,12 +75,35 @@ class ReportService
         INNER JOIN journal_entries je
             ON je.id = jl.journal_entry_id
         WHERE COALESCE(je.status, 'Posted') != 'Reversed'
-          AND je.posting_date <= :as_of_date
     ";
 
-        $params = [
-            'as_of_date' => $asOfDate,
-        ];
+        $params = [];
+
+        if (!empty($periodId) && $periodId !== 'all' && !empty($period)) {
+            if (!empty($effectiveStart) && !empty($effectiveEnd)) {
+                $sql .= " AND (je.period_id = :period_id OR (je.posting_date >= :start_date AND je.posting_date <= :end_date))";
+                $params['period_id'] = $periodId;
+                $params['start_date'] = $effectiveStart;
+                $params['end_date'] = $effectiveEnd;
+            } else {
+                $sql .= " AND je.period_id = :period_id";
+                $params['period_id'] = $periodId;
+            }
+        } else {
+            if (!empty($effectiveStart)) {
+                $sql .= " AND je.posting_date >= :start_date";
+                $params['start_date'] = $effectiveStart;
+            }
+            if (!empty($effectiveEnd)) {
+                $sql .= " AND je.posting_date <= :end_date";
+                $params['end_date'] = $effectiveEnd;
+            }
+        }
+
+        if (!empty($asOfDate)) {
+            $sql .= " AND je.posting_date <= :as_of_date";
+            $params['as_of_date'] = $asOfDate;
+        }
 
         BranchScope::appendCondition(
             $sql,
@@ -426,10 +467,38 @@ class ReportService
         $balanceSheetBalanced =
             abs($balanceSheetDifference) < 0.01;
 
+        $periodMeta = $period
+            ?: ((!empty($fiscalYear) && $fiscalYear !== 'all')
+                ? [
+                    'id' => "fy_{$fiscalYear}",
+                    'name' => "Fiscal Year {$fiscalYear}",
+                    'fiscal_year' => (string)$fiscalYear,
+                    'start_date' => $effectiveStart,
+                    'end_date' => $effectiveEnd,
+                ]
+                : ((!empty($effectiveStart) || !empty($effectiveEnd))
+                    ? [
+                        'id' => 'custom',
+                        'name' => ($effectiveStart ?: 'Beginning') . ' to ' . ($effectiveEnd ?: 'Present'),
+                        'start_date' => $effectiveStart,
+                        'end_date' => $effectiveEnd,
+                    ]
+                    : null));
+
         /*
      * Return Trial Balance and financial statement fields.
      */
         return [
+            'period' => $periodMeta,
+            'filters' => [
+                'period_id' => $periodId,
+                'fiscal_year' => $fiscalYear,
+                'start_date' => $effectiveStart,
+                'end_date' => $effectiveEnd,
+                'as_of_date' => $asOfDate,
+            ],
+            'has_posted_entries' => count($journalBalances) > 0,
+
             // Trial Balance
             'balances' => $balances,
             'accounts' => $balances,
@@ -503,9 +572,13 @@ class ReportService
      */
     public function getFinancialStatements(
         ?string $asOfDate = null,
-        ?string $branchId = null
+        ?string $branchId = null,
+        ?string $startDate = null,
+        ?string $endDate = null,
+        ?string $periodId = null,
+        ?string $fiscalYear = null
     ): array {
-        $tb = $this->getTrialBalance($asOfDate, $branchId);
+        $tb = $this->getTrialBalance($asOfDate, $branchId, $startDate, $endDate, $periodId, $fiscalYear);
         $accounts = $tb['accounts'] ?? [];
 
         $assetAccounts = [];
@@ -662,7 +735,10 @@ class ReportService
         $isBalanced = abs($totalAssets - $totalLiabilitiesAndEquity) < 0.01;
 
         return [
-            'as_of_date' => $asOfDate ?? date('Y-m-d'),
+            'as_of_date' => $asOfDate ?? ($tb['filters']['end_date'] ?? date('Y-m-d')),
+            'period' => $tb['period'] ?? null,
+            'filters' => $tb['filters'] ?? null,
+            'has_posted_entries' => $tb['has_posted_entries'] ?? (count($accounts) > 0),
 
             // Matches TypeScript: res.data.statement_of_financial_position
             'statement_of_financial_position' => [

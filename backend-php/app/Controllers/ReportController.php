@@ -32,10 +32,14 @@ class ReportController extends BaseController
      */
     public function trialBalance(): never
     {
-        $asOfDate = $this->getQuery('asOfDate');
+        $asOfDate = $this->getQuery('as_of_date') ?? $this->getQuery('asOfDate');
+        $periodId = $this->getQuery('period_id');
+        $fiscalYear = $this->getQuery('fiscal_year');
+        $startDate = $this->getQuery('start_date') ?? $this->getQuery('date_from');
+        $endDate = $this->getQuery('end_date') ?? $this->getQuery('date_to');
         $branchId = $this->getCurrentUserBranchId() ?? $this->getQuery('current_branch_id') ?? $this->getQuery('branch_id');
 
-        $tb = $this->reports->getTrialBalance($asOfDate, $branchId);
+        $tb = $this->reports->getTrialBalance($asOfDate, $branchId, $startDate, $endDate, $periodId, $fiscalYear);
         $this->success($tb);
     }
 
@@ -44,10 +48,14 @@ class ReportController extends BaseController
      */
     public function financialStatements(): never
     {
-        $asOfDate = $this->getQuery('asOfDate');
+        $asOfDate = $this->getQuery('as_of_date') ?? $this->getQuery('asOfDate');
+        $periodId = $this->getQuery('period_id');
+        $fiscalYear = $this->getQuery('fiscal_year');
+        $startDate = $this->getQuery('start_date') ?? $this->getQuery('date_from');
+        $endDate = $this->getQuery('end_date') ?? $this->getQuery('date_to');
         $branchId = $this->getCurrentUserBranchId() ?? $this->getQuery('current_branch_id') ?? $this->getQuery('branch_id');
 
-        $fs = $this->reports->getFinancialStatements($asOfDate, $branchId);
+        $fs = $this->reports->getFinancialStatements($asOfDate, $branchId, $startDate, $endDate, $periodId, $fiscalYear);
         $this->success($fs);
     }
 
@@ -68,12 +76,17 @@ class ReportController extends BaseController
     public function journalEntries(?string $periodId = null): never
     {
         $periodId = $periodId ?? $this->getQuery('period_id');
+        $fiscalYear = $this->getQuery('fiscal_year');
         $branchId = $this->getCurrentUserBranchId()
             ?? $this->getQuery('current_branch_id')
             ?? $this->getQuery('branch_id');
         $memberId = $this->getQuery('member_id');
-        $startDate = $this->getQuery('start_date');
-        $endDate = $this->getQuery('end_date');
+        $startDate = $this->getQuery('start_date') ?? $this->getQuery('date_from');
+        $endDate = $this->getQuery('end_date') ?? $this->getQuery('date_to');
+        if (!$startDate && !$endDate && $fiscalYear && $fiscalYear !== 'all') {
+            $startDate = "{$fiscalYear}-01-01";
+            $endDate = "{$fiscalYear}-12-31";
+        }
         $glAccountsParam = $this->getQuery('gl_account_ids');
         $glAccounts = $glAccountsParam ? explode(',', (string)$glAccountsParam) : null;
 
@@ -96,12 +109,17 @@ class ReportController extends BaseController
     public function memberTransactions(?string $periodId = null): never
     {
         $periodId = $periodId ?? $this->getQuery('period_id');
+        $fiscalYear = $this->getQuery('fiscal_year');
         $branchId = $this->getCurrentUserBranchId()
             ?? $this->getQuery('current_branch_id')
             ?? $this->getQuery('branch_id');
         $memberId = $this->getQuery('member_id');
-        $startDate = $this->getQuery('start_date');
-        $endDate = $this->getQuery('end_date');
+        $startDate = $this->getQuery('start_date') ?? $this->getQuery('date_from');
+        $endDate = $this->getQuery('end_date') ?? $this->getQuery('date_to');
+        if (!$startDate && !$endDate && $fiscalYear && $fiscalYear !== 'all') {
+            $startDate = "{$fiscalYear}-01-01";
+            $endDate = "{$fiscalYear}-12-31";
+        }
         $glAccountsParam = $this->getQuery('gl_account_ids');
         $glAccounts = $glAccountsParam ? explode(',', (string)$glAccountsParam) : null;
 
@@ -124,6 +142,7 @@ class ReportController extends BaseController
     public function subsidiaryLedger(?string $periodId = null): never
     {
         $periodId = $periodId ?? $this->getQuery('period_id');
+        $fiscalYear = $this->getQuery('fiscal_year');
         $branchId = $this->getCurrentUserBranchId()
             ?? $this->getQuery('current_branch_id')
             ?? $this->getQuery('branch_id');
@@ -131,6 +150,10 @@ class ReportController extends BaseController
         $ledgerType = $this->getQuery('ledger_type') ?? 'all';
         $startDate = $this->getQuery('start_date') ?? $this->getQuery('date_from');
         $endDate = $this->getQuery('end_date') ?? $this->getQuery('date_to');
+        if (!$startDate && !$endDate && $fiscalYear && $fiscalYear !== 'all') {
+            $startDate = "{$fiscalYear}-01-01";
+            $endDate = "{$fiscalYear}-12-31";
+        }
         $status = $this->getQuery('status');
         $loanId = $this->getQuery('loan_id');
 

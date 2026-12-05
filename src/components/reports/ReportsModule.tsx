@@ -46,6 +46,26 @@ interface AccountingPeriod {
 
 export type ReportsView = 'subsidiary_ledger' | 'journal_ledger' | 'account_ledger' | 'member_ledger';
 
+type WorkbenchPeriodMode = 'all' | 'monthly' | 'yearly' | 'custom';
+
+const buildCalendarPeriodsForYear = (year: string): AccountingPeriod[] => {
+  const yrNum = Number(year) || new Date().getFullYear();
+  return Array.from({ length: 12 }, (_, idx) => {
+    const monthNum = idx + 1;
+    const mm = String(monthNum).padStart(2, '0');
+    const lastDay = new Date(yrNum, monthNum, 0).getDate();
+    const monthName = new Date(yrNum, idx, 1).toLocaleString('en-US', { month: 'long' });
+    return {
+      id: `cal_${yrNum}_${mm}`,
+      name: `${monthName} ${yrNum}`,
+      start_date: `${yrNum}-${mm}-01`,
+      end_date: `${yrNum}-${mm}-${String(lastDay).padStart(2, '0')}`,
+      status: 'Calendar',
+      fiscal_year: String(yrNum)
+    };
+  });
+};
+
 export const ReportsModule: React.FC<ReportsModuleProps> = ({
   accounts = [],
   branches = [],
@@ -57,10 +77,12 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   initialView,
   onNavigateToView
 }) => {
-  // Accounting Periods & Date Range
+  const currentYearStr = String(new Date().getFullYear());
+  // Accounting Periods, Fiscal Years & Date Range
   const [periods, setPeriods] = useState<AccountingPeriod[]>([]);
+  const [periodMode, setPeriodMode] = useState<WorkbenchPeriodMode>('all');
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState<string>(currentYearStr);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('all');
-  const [isCustomDateRange, setIsCustomDateRange] = useState(false);
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -142,6 +164,14 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           });
         }
         setPeriods(loadedPeriods);
+        if (loadedPeriods.length > 0) {
+          const latestYr = String(
+            loadedPeriods
+              .map(p => Number(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : currentYearStr)))
+              .sort((a, b) => b - a)[0]
+          );
+          setSelectedFiscalYear(latestYr);
+        }
 
         if (membersRes.data && membersRes.data.length > 0) {
           setMembersList(membersRes.data);
@@ -152,53 +182,96 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     };
 
     fetchInitialData();
-  }, []);
+  }, [currentYearStr]);
 
-  // Group periods by fiscal year for clean dropdown organization
-  const groupedPeriods = useMemo(() => {
-    const map = new Map<string, AccountingPeriod[]>();
+  const availableFiscalYears = useMemo(() => {
+    const yrSet = new Set<string>();
+    const cur = new Date().getFullYear();
+    for (let y = cur; y >= cur - 4; y--) {
+      yrSet.add(String(y));
+    }
     periods.forEach(p => {
-      const yr = p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : 'Fiscal Periods');
-      if (!map.has(yr)) map.set(yr, []);
-      map.get(yr)!.push(p);
+      const yr = String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')).trim();
+      if (yr) yrSet.add(yr);
     });
-    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+    return Array.from(yrSet).sort((a, b) => Number(b) - Number(a));
   }, [periods]);
 
+  const monthlyPeriodsForYear = useMemo(() => {
+    const matching = periods
+      .filter(p => String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')) === selectedFiscalYear)
+      .sort((a, b) => a.start_date.localeCompare(b.start_date));
+    if (matching.length > 0) return matching;
+    return buildCalendarPeriodsForYear(selectedFiscalYear);
+  }, [periods, selectedFiscalYear]);
+
   const activePeriod = useMemo(() => {
-    if (!selectedPeriodId || selectedPeriodId === 'all') return null;
-    return periods.find(p => p.id === selectedPeriodId) || null;
-  }, [periods, selectedPeriodId]);
+    if (periodMode !== 'monthly') return null;
+    return (
+      monthlyPeriodsForYear.find(p => p.id === selectedPeriodId) ||
+      monthlyPeriodsForYear[0] ||
+      null
+    );
+  }, [periodMode, monthlyPeriodsForYear, selectedPeriodId]);
+
+  const resolvedPeriodScope = useMemo(() => {
+    if (periodMode === 'monthly' && activePeriod) {
+      const isConfigured = periods.some(p => p.id === activePeriod.id);
+      return {
+        period_id: isConfigured ? activePeriod.id : undefined,
+        fiscal_year: undefined as string | undefined,
+        start_date: activePeriod.start_date,
+        end_date: activePeriod.end_date,
+        slug: activePeriod.id
+      };
+    }
+    if (periodMode === 'yearly' && selectedFiscalYear) {
+      return {
+        period_id: undefined as string | undefined,
+        fiscal_year: selectedFiscalYear,
+        start_date: `${selectedFiscalYear}-01-01`,
+        end_date: `${selectedFiscalYear}-12-31`,
+        slug: `fy_${selectedFiscalYear}`
+      };
+    }
+    if (periodMode === 'custom') {
+      return {
+        period_id: undefined as string | undefined,
+        fiscal_year: undefined as string | undefined,
+        start_date: customStartDate || undefined,
+        end_date: customEndDate || undefined,
+        slug: `${customStartDate || 'start'}_to_${customEndDate || 'end'}`
+      };
+    }
+    return {
+      period_id: undefined as string | undefined,
+      fiscal_year: undefined as string | undefined,
+      start_date: undefined as string | undefined,
+      end_date: undefined as string | undefined,
+      slug: 'all'
+    };
+  }, [periodMode, activePeriod, periods, selectedFiscalYear, customStartDate, customEndDate]);
 
   const loadReportData = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage('');
     try {
-      const startDate = isCustomDateRange
-        ? customStartDate || undefined
-        : selectedPeriodId === 'all'
-          ? undefined
-          : activePeriod?.start_date;
-      const endDate = isCustomDateRange
-        ? customEndDate || undefined
-        : selectedPeriodId === 'all'
-          ? undefined
-          : activePeriod?.end_date;
-
       const [glRes, memRes, jnlRes] = await Promise.all([
         api.getReportJournalEntries({
-          period_id: isCustomDateRange || selectedPeriodId === 'all' ? undefined : selectedPeriodId,
+          period_id: resolvedPeriodScope.period_id,
+          fiscal_year: resolvedPeriodScope.fiscal_year,
           branch_id: selectedBranch !== 'all' ? selectedBranch : undefined,
           member_id: selectedMemberId !== 'all' ? selectedMemberId : undefined,
-          start_date: startDate,
-          end_date: endDate
+          start_date: resolvedPeriodScope.start_date,
+          end_date: resolvedPeriodScope.end_date
         }),
         api.getReportMemberTransactions({
-          period_id: isCustomDateRange || selectedPeriodId === 'all' ? undefined : selectedPeriodId,
+          period_id: resolvedPeriodScope.period_id,
+          fiscal_year: resolvedPeriodScope.fiscal_year,
           branch_id: selectedBranch !== 'all' ? selectedBranch : undefined,
           member_id: selectedMemberId !== 'all' ? selectedMemberId : undefined,
-          start_date: startDate,
-          end_date: endDate
+          start_date: resolvedPeriodScope.start_date,
+          end_date: resolvedPeriodScope.end_date
         }),
         api
           .getJournals(selectedBranch !== 'all' ? selectedBranch : undefined)
@@ -220,21 +293,34 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [
-    selectedPeriodId,
-    selectedBranch,
-    selectedMemberId,
-    isCustomDateRange,
-    customStartDate,
-    customEndDate,
-    activePeriod
-  ]);
+  }, [resolvedPeriodScope, selectedBranch, selectedMemberId]);
 
   useEffect(() => {
-    if (selectedPeriodId || isCustomDateRange) {
-      loadReportData();
+    loadReportData();
+  }, [loadReportData]);
+
+  const handlePeriodModeChange = (mode: WorkbenchPeriodMode) => {
+    setPeriodMode(mode);
+    if (mode === 'monthly') {
+      const stillMatches = monthlyPeriodsForYear.some(p => p.id === selectedPeriodId);
+      if (!stillMatches && monthlyPeriodsForYear.length > 0) {
+        const defaultPeriod = monthlyPeriodsForYear.find(p => p.status === 'Open') || monthlyPeriodsForYear[0];
+        setSelectedPeriodId(defaultPeriod.id);
+      }
     }
-  }, [selectedPeriodId, selectedBranch, selectedMemberId, isCustomDateRange, loadReportData]);
+  };
+
+  const handleFiscalYearChange = (newYear: string) => {
+    setSelectedFiscalYear(newYear);
+    if (periodMode === 'monthly') {
+      const matching = periods
+        .filter(p => String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')) === newYear)
+        .sort((a, b) => a.start_date.localeCompare(b.start_date));
+      const nextOpts = matching.length > 0 ? matching : buildCalendarPeriodsForYear(newYear);
+      const defaultPeriod = nextOpts.find(p => p.status === 'Open') || nextOpts[0];
+      if (defaultPeriod) setSelectedPeriodId(defaultPeriod.id);
+    }
+  };
 
   const handleBranchChange = (newBranch: string) => {
     setSelectedBranch(newBranch);
@@ -282,7 +368,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     setJournalSearchQuery('');
     setMemberProductFilter('all');
     setMemberSearchQuery('');
-    setIsCustomDateRange(false);
+    setPeriodMode('all');
     setCustomStartDate('');
     setCustomEndDate('');
     const allCodes = new Set(accounts.map(a => String(a.account_code || a.code || a.id)));
@@ -293,8 +379,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   const isGlobalFilterActive =
     selectedBranch !== 'all' ||
     selectedMemberId !== 'all' ||
-    selectedPeriodId !== 'all' ||
-    isCustomDateRange;
+    periodMode !== 'all';
 
   const isAnyFilterActive =
     isGlobalFilterActive ||
@@ -425,12 +510,17 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   }, [selectedMemberId, membersList]);
 
   const activePeriodLabel = useMemo(() => {
-    if (isCustomDateRange) {
+    if (periodMode === 'monthly' && activePeriod) {
+      return `${activePeriod.name} (${activePeriod.start_date} to ${activePeriod.end_date})`;
+    }
+    if (periodMode === 'yearly') {
+      return `Fiscal Year ${selectedFiscalYear} (${selectedFiscalYear}-01-01 to ${selectedFiscalYear}-12-31)`;
+    }
+    if (periodMode === 'custom') {
       return `${customStartDate || 'Beginning'} to ${customEndDate || 'Present'}`;
     }
-    if (selectedPeriodId === 'all') return 'All Accounting Periods';
-    return activePeriod ? `${activePeriod.name} (${activePeriod.start_date} to ${activePeriod.end_date})` : 'Selected Period';
-  }, [isCustomDateRange, customStartDate, customEndDate, selectedPeriodId, activePeriod]);
+    return 'All Accounting Periods';
+  }, [periodMode, activePeriod, selectedFiscalYear, customStartDate, customEndDate]);
 
   const memberOptions: SearchableOption[] = useMemo(() => {
     return [
@@ -921,40 +1011,90 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
             </select>
           </div>
 
-          {/* Accounting Period / Custom Dates */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
+          {/* Accounting Period / Fiscal Year / Custom Dates */}
+          <div className="md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <label className="text-xs font-medium text-slate-300 flex items-center space-x-1.5">
                 <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{isCustomDateRange ? 'Custom Date Range' : 'Accounting Period'}</span>
+                <span>Accounting Period / Fiscal Year</span>
               </label>
-              <button
-                type="button"
-                onClick={() => setIsCustomDateRange(!isCustomDateRange)}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300 underline cursor-pointer font-medium"
-              >
-                {isCustomDateRange ? 'Switch to Periods' : 'Custom Dates'}
-              </button>
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'monthly', label: 'Monthly' },
+                    { id: 'yearly', label: 'Yearly' },
+                    { id: 'custom', label: 'Custom Dates' }
+                  ] as const
+                ).map(m => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handlePeriodModeChange(m.id)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                      periodMode === m.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {!isCustomDateRange ? (
+            {periodMode === 'all' && (
+              <div className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300">
+                All Accounting Periods (Complete History)
+              </div>
+            )}
+
+            {periodMode === 'monthly' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={selectedFiscalYear}
+                  onChange={e => handleFiscalYearChange(e.target.value)}
+                  aria-label="Fiscal Year"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  {availableFiscalYears.map(yr => (
+                    <option key={yr} value={yr}>
+                      FY {yr}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={activePeriod?.id || selectedPeriodId}
+                  onChange={e => setSelectedPeriodId(e.target.value)}
+                  aria-label="Monthly Period"
+                  className="sm:col-span-2 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  {monthlyPeriodsForYear.map(period => (
+                    <option key={period.id} value={period.id}>
+                      {period.name} ({period.start_date} → {period.end_date})
+                      {period.status && period.status !== 'Calendar' ? ` · ${period.status}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {periodMode === 'yearly' && (
               <select
-                value={selectedPeriodId}
-                onChange={e => setSelectedPeriodId(e.target.value)}
+                value={selectedFiscalYear}
+                onChange={e => handleFiscalYearChange(e.target.value)}
+                aria-label="Fiscal Year"
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
               >
-                <option value="all">All Accounting Periods (Complete History)</option>
-                {groupedPeriods.map(([year, yrPeriods]) => (
-                  <optgroup key={year} label={`${year} Fiscal Periods`}>
-                    {yrPeriods.map(period => (
-                      <option key={period.id} value={period.id}>
-                        {period.name} ({period.start_date} → {period.end_date}) · {period.status}
-                      </option>
-                    ))}
-                  </optgroup>
+                {availableFiscalYears.map(yr => (
+                  <option key={yr} value={yr}>
+                    Fiscal Year {yr} (January 01 – December 31, {yr})
+                  </option>
                 ))}
               </select>
-            ) : (
+            )}
+
+            {periodMode === 'custom' && (
               <div className="grid grid-cols-2 gap-1.5">
                 <input
                   type="date"
@@ -1188,21 +1328,9 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           members={membersList}
           currentUser={currentUser}
           coopProfile={coopProfile}
-          periodId={!isCustomDateRange ? selectedPeriodId : undefined}
-          startDate={
-            isCustomDateRange
-              ? customStartDate
-              : selectedPeriodId === 'all'
-                ? undefined
-                : activePeriod?.start_date
-          }
-          endDate={
-            isCustomDateRange
-              ? customEndDate
-              : selectedPeriodId === 'all'
-                ? undefined
-                : activePeriod?.end_date
-          }
+          periodId={resolvedPeriodScope.period_id}
+          startDate={resolvedPeriodScope.start_date}
+          endDate={resolvedPeriodScope.end_date}
           periodName={activePeriodLabel}
           selectedMemberId={selectedMemberId}
           onSelectMember={setSelectedMemberId}
@@ -1270,7 +1398,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
               columns={glColumns}
               title={`Journal Ledgers & Postings · ${activePeriodLabel}`}
               subtitle={`Showing ${filteredGlLines.length} double-entry voucher lines for ${activeBranchName}.`}
-              exportFileName={`journal_ledgers_${selectedPeriodId === 'all' ? 'all' : activePeriod?.id || 'export'}`}
+              exportFileName={`journal_ledgers_${resolvedPeriodScope.slug}`}
               defaultSortKey="posting_date"
               defaultSortDir="asc"
               isLoading={isLoading}
@@ -1290,20 +1418,8 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           members={membersList}
           selectedMemberId={selectedMemberId}
           onSelectMember={setSelectedMemberId}
-          startDate={
-            isCustomDateRange
-              ? customStartDate
-              : selectedPeriodId === 'all'
-                ? undefined
-                : activePeriod?.start_date
-          }
-          endDate={
-            isCustomDateRange
-              ? customEndDate
-              : selectedPeriodId === 'all'
-                ? undefined
-                : activePeriod?.end_date
-          }
+          startDate={resolvedPeriodScope.start_date}
+          endDate={resolvedPeriodScope.end_date}
           selectedAccountId={selectedAccountLedgerId || undefined}
           onSelectAccount={setSelectedAccountLedgerId}
           hideHeaderFilters={true}
@@ -1370,7 +1486,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
               columns={memberColumns}
               title={`Member Transaction Audit · ${activePeriodLabel}`}
               subtitle={`Chronological Savings, Share Capital (CBU), and Loan movements for ${activeBranchName}.`}
-              exportFileName={`member_audit_${selectedPeriodId === 'all' ? 'all' : activePeriod?.id || 'export'}`}
+              exportFileName={`member_audit_${resolvedPeriodScope.slug}`}
               defaultSortKey="date"
               defaultSortDir="asc"
               isLoading={isLoading}
@@ -1387,16 +1503,8 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
         coopProfile={coopProfile}
         currentUser={currentUser}
         periodName={activePeriodLabel}
-        startDate={
-          selectedPeriodId === 'all'
-            ? customStartDate || ''
-            : activePeriod?.start_date || customStartDate || ''
-        }
-        endDate={
-          selectedPeriodId === 'all'
-            ? customEndDate || ''
-            : activePeriod?.end_date || customEndDate || ''
-        }
+        startDate={resolvedPeriodScope.start_date || ''}
+        endDate={resolvedPeriodScope.end_date || ''}
         branchName={activeBranchName}
         activeSheet={activeTab === 'journal_ledger' ? 'gl' : 'member'}
         selectedGlAccountsCount={selectedGlCodes.size}

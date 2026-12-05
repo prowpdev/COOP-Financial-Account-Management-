@@ -18,7 +18,9 @@ import {
   ShieldCheck,
   PiggyBank,
   Wallet,
-  Coins
+  Coins,
+  Calendar,
+  RotateCcw
 } from 'lucide-react';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { api } from '../../services/api';
@@ -41,15 +43,56 @@ const FINANCIAL_REPORT_LABELS: Record<FinancialReportType, string> = {
   cda_statutory: 'CDA Statutory Reserve Allocation'
 };
 
+interface AccountingPeriodOption {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  status?: string;
+  fiscal_year?: string | number;
+  isConfigured?: boolean;
+}
+
+type PeriodFilterMode = 'all' | 'monthly' | 'yearly' | 'custom';
+
+const buildCalendarMonthsForYear = (year: string): AccountingPeriodOption[] => {
+  const yrNum = Number(year) || new Date().getFullYear();
+  return Array.from({ length: 12 }, (_, idx) => {
+    const monthNum = idx + 1;
+    const mm = String(monthNum).padStart(2, '0');
+    const lastDay = new Date(yrNum, monthNum, 0).getDate();
+    const monthName = new Date(yrNum, idx, 1).toLocaleString('en-US', { month: 'long' });
+    return {
+      id: `cal_${yrNum}_${mm}`,
+      name: `${monthName} ${yrNum}`,
+      start_date: `${yrNum}-${mm}-01`,
+      end_date: `${yrNum}-${mm}-${String(lastDay).padStart(2, '0')}`,
+      status: 'Calendar',
+      fiscal_year: String(yrNum),
+      isConfigured: false,
+    };
+  });
+};
+
 export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   branches = [],
   selectedBranchId,
   onSelectBranch,
   initialReportType
 }) => {
+  const currentYearStr = String(new Date().getFullYear());
   const [reportType, setReportType] = useState<FinancialReportType>(initialReportType || 'trial_balance');
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
   const [showZeroBalances, setShowZeroBalances] = useState(false);
+
+  // Accounting Period & Fiscal Year Filter State
+  const [periods, setPeriods] = useState<AccountingPeriodOption[]>([]);
+  const [periodMode, setPeriodMode] = useState<PeriodFilterMode>('all');
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState<string>(currentYearStr);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
+  const [customStartDate, setCustomStartDate] = useState<string>('');
+  const [customEndDate, setCustomEndDate] = useState<string>('');
+
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -63,6 +106,146 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     }
   }, [selectedBranchId]);
 
+  useEffect(() => {
+    let active = true;
+    api
+      .getAccountingPeriods()
+      .then((res) => {
+        if (!active) return;
+        const rows = (res.data || []).map((p: any) => ({
+          id: String(p.id),
+          name: String(p.name || p.id),
+          start_date: String(p.start_date || '').slice(0, 10),
+          end_date: String(p.end_date || '').slice(0, 10),
+          status: p.status || 'Open',
+          fiscal_year: String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : currentYearStr)),
+          isConfigured: true,
+        }));
+        setPeriods(rows);
+        if (rows.length > 0) {
+          const latestYr = String(
+            rows
+              .map((r: AccountingPeriodOption) => Number(r.fiscal_year || currentYearStr))
+              .sort((a: number, b: number) => b - a)[0]
+          );
+          setSelectedFiscalYear(latestYr);
+          const openForYear = rows.find((r: AccountingPeriodOption) => String(r.fiscal_year) === latestYr && r.status === 'Open')
+            || rows.find((r: AccountingPeriodOption) => String(r.fiscal_year) === latestYr)
+            || rows[0];
+          if (openForYear) {
+            setSelectedPeriodId(openForYear.id);
+          }
+        }
+      })
+      .catch(() => {
+        // Fallback handled gracefully by buildCalendarMonthsForYear
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentYearStr]);
+
+  const availableFiscalYears = useMemo(() => {
+    const yrSet = new Set<string>();
+    const cur = new Date().getFullYear();
+    for (let y = cur; y >= cur - 4; y--) {
+      yrSet.add(String(y));
+    }
+    periods.forEach((p) => {
+      const y = String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')).trim();
+      if (y) yrSet.add(y);
+    });
+    return Array.from(yrSet).sort((a, b) => Number(b) - Number(a));
+  }, [periods]);
+
+  const monthlyOptionsForYear = useMemo(() => {
+    const configuredForYear = periods
+      .filter((p) => String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')) === selectedFiscalYear)
+      .sort((a, b) => a.start_date.localeCompare(b.start_date));
+    if (configuredForYear.length > 0) {
+      return configuredForYear;
+    }
+    return buildCalendarMonthsForYear(selectedFiscalYear);
+  }, [periods, selectedFiscalYear]);
+
+  const activeMonthlyPeriod = useMemo(() => {
+    if (periodMode !== 'monthly') return null;
+    return (
+      monthlyOptionsForYear.find((p) => p.id === selectedPeriodId) ||
+      monthlyOptionsForYear[0] ||
+      null
+    );
+  }, [periodMode, monthlyOptionsForYear, selectedPeriodId]);
+
+  const resolvedApiFilters = useMemo(() => {
+    if (periodMode === 'monthly' && activeMonthlyPeriod) {
+      return {
+        period_id: activeMonthlyPeriod.isConfigured ? activeMonthlyPeriod.id : undefined,
+        start_date: activeMonthlyPeriod.start_date,
+        end_date: activeMonthlyPeriod.end_date,
+      };
+    }
+    if (periodMode === 'yearly' && selectedFiscalYear) {
+      return {
+        fiscal_year: selectedFiscalYear,
+        start_date: `${selectedFiscalYear}-01-01`,
+        end_date: `${selectedFiscalYear}-12-31`,
+      };
+    }
+    if (periodMode === 'custom') {
+      return {
+        start_date: customStartDate || undefined,
+        end_date: customEndDate || undefined,
+      };
+    }
+    return undefined;
+  }, [periodMode, activeMonthlyPeriod, selectedFiscalYear, customStartDate, customEndDate]);
+
+  const activePeriodLabel = useMemo(() => {
+    if (periodMode === 'monthly' && activeMonthlyPeriod) {
+      return `${activeMonthlyPeriod.name} (${activeMonthlyPeriod.start_date} to ${activeMonthlyPeriod.end_date})`;
+    }
+    if (periodMode === 'yearly') {
+      return `Fiscal Year ${selectedFiscalYear} (${selectedFiscalYear}-01-01 to ${selectedFiscalYear}-12-31)`;
+    }
+    if (periodMode === 'custom') {
+      if (customStartDate || customEndDate) {
+        return `${customStartDate || 'Beginning'} to ${customEndDate || 'Present'}`;
+      }
+      return 'Custom Date Range';
+    }
+    return 'All Accounting Periods (Cumulative)';
+  }, [periodMode, activeMonthlyPeriod, selectedFiscalYear, customStartDate, customEndDate]);
+
+  const handlePeriodModeChange = (mode: PeriodFilterMode) => {
+    setPeriodMode(mode);
+    if (mode === 'monthly') {
+      const stillValid = monthlyOptionsForYear.some((p) => p.id === selectedPeriodId);
+      if (!stillValid && monthlyOptionsForYear.length > 0) {
+        const openOrFirst = monthlyOptionsForYear.find((p) => p.status === 'Open') || monthlyOptionsForYear[0];
+        setSelectedPeriodId(openOrFirst.id);
+      }
+    }
+  };
+
+  const handleFiscalYearChange = (newYear: string) => {
+    setSelectedFiscalYear(newYear);
+    if (periodMode === 'monthly') {
+      const configured = periods
+        .filter((p) => String(p.fiscal_year || (p.start_date ? p.start_date.slice(0, 4) : '')) === newYear)
+        .sort((a, b) => a.start_date.localeCompare(b.start_date));
+      const nextOpts = configured.length > 0 ? configured : buildCalendarMonthsForYear(newYear);
+      const openOrFirst = nextOpts.find((p) => p.status === 'Open') || nextOpts[0];
+      if (openOrFirst) setSelectedPeriodId(openOrFirst.id);
+    }
+  };
+
+  const handleResetPeriodFilter = () => {
+    setPeriodMode('all');
+    setCustomStartDate('');
+    setCustomEndDate('');
+  };
+
   const handleBranchChange = (newBranchId: string) => {
     setSelectedBranch(newBranchId);
     if (onSelectBranch) {
@@ -74,7 +257,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     setIsLoading(true);
     try {
       const branchParam = selectedBranch !== 'all' ? selectedBranch : undefined;
-      const res = await api.getFinancialReport(reportType, branchParam);
+      const res = await api.getFinancialReport(reportType, branchParam, resolvedApiFilters);
       setData(res.data);
     } catch (err) {
       console.error(err);
@@ -85,7 +268,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
   useEffect(() => {
     loadReport();
-  }, [reportType, selectedBranch]);
+  }, [reportType, selectedBranch, resolvedApiFilters]);
 
   const formatMoney = (val: number) =>
     new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(val || 0);
@@ -103,6 +286,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
     if (reportType === 'trial_balance') {
       csvContent += `"Trial Balance - ${branchName}"\r\n`;
+      csvContent += `"Accounting Period:","${activePeriodLabel}"\r\n`;
       csvContent += `"Filter View:","${filterNote}"\r\n`;
       csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
       csvContent += `"Account Code","Account Name","Classification","Debit","Credit"\r\n`;
@@ -113,6 +297,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
       csvContent += `"TOTALS","","Balanced Equilibrium",${data.total_debit || 0},${data.total_credit || 0}\r\n`;
     } else if (reportType === 'balance_sheet') {
       csvContent += `"Statement of Financial Condition (Balance Sheet) - ${branchName}"\r\n`;
+      csvContent += `"Accounting Period:","${activePeriodLabel}"\r\n`;
       csvContent += `"Filter View:","${filterNote}"\r\n`;
       csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
       csvContent += `"Category / Classification","Account Code","Account Name","Amount (PHP)"\r\n`;
@@ -140,6 +325,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
       csvContent += `"Equilibrium Check","","${data.is_balanced ? 'BALANCED' : 'OUT OF BALANCE'}",${data.total_assets - data.total_liabilities_and_equity}\r\n`;
     } else if (reportType === 'income_statement') {
       csvContent += `"Statement of Operations (Income Statement) - ${branchName}"\r\n`;
+      csvContent += `"Accounting Period:","${activePeriodLabel}"\r\n`;
       csvContent += `"Filter View:","${filterNote}"\r\n`;
       csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
       csvContent += `"Classification","Account Code","Account Name","Amount (PHP)"\r\n`;
@@ -161,6 +347,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     } else if (reportType === 'cda_statutory') {
       const net = data.net_surplus || 0;
       csvContent += `"CDA Statutory Reserve Allocation - ${branchName}"\r\n`;
+      csvContent += `"Accounting Period:","${activePeriodLabel}"\r\n`;
       csvContent += `"Current Operating Net Surplus:","${net}"\r\n`;
       csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
       csvContent += `"Fund / Statutory Reserve","Statutory Requirement %","Allocated Amount (PHP)"\r\n`;
@@ -172,10 +359,19 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
       csvContent += `"Total Distributable Net Surplus","100%",${net}\r\n`;
     }
 
+    const periodSlug =
+      periodMode === 'monthly' && activeMonthlyPeriod
+        ? activeMonthlyPeriod.id
+        : periodMode === 'yearly'
+          ? `fy_${selectedFiscalYear}`
+          : periodMode === 'custom'
+            ? `${customStartDate || 'start'}_to_${customEndDate || 'end'}`
+            : 'all';
+
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `${reportType}_${selectedBranch}_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `${reportType}_${selectedBranch}_${periodSlug}_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -324,6 +520,20 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     return false;
   }, [data, selectedBranch, reportType]);
 
+  const hasEmptyPeriodActivity = useMemo(() => {
+    if (!data || periodMode === 'all') return false;
+    if (reportType === 'trial_balance') {
+      return Number(data.total_debit || 0) === 0 && Number(data.total_credit || 0) === 0;
+    }
+    if (reportType === 'balance_sheet') {
+      return Number(data.total_assets || 0) === 0 && Number(data.total_liabilities || 0) === 0 && Number(data.total_equity || 0) === 0;
+    }
+    if (reportType === 'income_statement' || reportType === 'cda_statutory') {
+      return Number(data.total_revenue || 0) === 0 && Number(data.total_expense || 0) === 0 && Number(data.net_surplus || 0) === 0;
+    }
+    return false;
+  }, [data, periodMode, reportType]);
+
   return (
     <div className="space-y-6">
       {/* Top Banner & Control Bar */}
@@ -406,6 +616,134 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
         </div>
       </div>
 
+      {/* Accounting Period & Fiscal Year Filter Bar */}
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5 mr-1">
+              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Reporting Period:</span>
+            </span>
+            {(
+              [
+                { id: 'all', label: 'All Periods' },
+                { id: 'monthly', label: 'Monthly (Period)' },
+                { id: 'yearly', label: 'Yearly (Fiscal Year)' },
+                { id: 'custom', label: 'Custom Dates' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handlePeriodModeChange(opt.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  periodMode === opt.id
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Contextual Period Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            {periodMode === 'monthly' && (
+              <>
+                <select
+                  value={selectedFiscalYear}
+                  onChange={(e) => handleFiscalYearChange(e.target.value)}
+                  aria-label="Fiscal Year"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  {availableFiscalYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      FY {yr}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={activeMonthlyPeriod?.id || selectedPeriodId}
+                  onChange={(e) => setSelectedPeriodId(e.target.value)}
+                  aria-label="Monthly Accounting Period"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer min-w-[230px]"
+                >
+                  {monthlyOptionsForYear.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.start_date} → {p.end_date}){p.status && p.status !== 'Calendar' ? ` · ${p.status}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {periodMode === 'yearly' && (
+              <select
+                value={selectedFiscalYear}
+                onChange={(e) => handleFiscalYearChange(e.target.value)}
+                aria-label="Select Fiscal Year"
+                className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer min-w-[230px]"
+              >
+                {availableFiscalYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    Fiscal Year {yr} (Jan 01 – Dec 31, {yr})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {periodMode === 'custom' && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  aria-label="Start Date"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  aria-label="End Date"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+
+            {periodMode === 'all' && (
+              <span className="text-xs text-slate-400 px-2">
+                Showing cumulative general ledger across all fiscal years
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span>
+              Scope: <strong className="text-white font-medium">{activeBranchName}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Period: <strong className="text-emerald-400 font-medium">{activePeriodLabel}</strong>
+            </span>
+          </div>
+          {periodMode !== 'all' && (
+            <button
+              type="button"
+              onClick={handleResetPeriodFilter}
+              className="flex items-center space-x-1 text-[11px] font-medium text-slate-300 hover:text-rose-400 transition cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset Period Filter</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Report Content Body */}
       <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-sm">
         {isLoading && (
@@ -432,6 +770,27 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition"
             >
               Switch to All Branches (Consolidated)
+            </button>
+          </div>
+        )}
+
+        {!isLoading && !hasEmptyBranchActivity && hasEmptyPeriodActivity && (
+          <div className="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start space-x-2.5 text-xs text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">No posted journal entries found for {activePeriodLabel}</p>
+                <p className="text-slate-400 mt-0.5">
+                  There are no general ledger postings recorded within the selected accounting period or fiscal year.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetPeriodFilter}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition"
+            >
+              Show All Periods
             </button>
           </div>
         )}
@@ -498,9 +857,9 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             </div>
 
             <ExcelGridTable
-              title="Consolidated General Ledger Trial Balance"
-              subtitle={`Live balance summary across all CDA chart of accounts for ${activeBranchName}. Enforces mathematical debit/credit equilibrium.`}
-              exportFileName={`trial_balance_${selectedBranch}`}
+              title={`Consolidated General Ledger Trial Balance · ${activePeriodLabel}`}
+              subtitle={`Live balance summary across all CDA chart of accounts for ${activeBranchName} (${activePeriodLabel}). Enforces mathematical debit/credit equilibrium.`}
+              exportFileName={`trial_balance_${selectedBranch}_${periodMode === 'monthly' && activeMonthlyPeriod ? activeMonthlyPeriod.id : periodMode === 'yearly' ? `fy_${selectedFiscalYear}` : 'all'}`}
               data={filteredTbAccounts}
               columns={trialBalanceCols}
               defaultSortKey="code"
@@ -521,13 +880,16 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                   <span className="text-xs text-slate-400 font-normal">(Balance Sheet)</span>
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  CDA Standard: Assets = Liabilities + Equity (including Current Period Undivided Surplus)
+                  CDA Standard: Assets = Liabilities + Equity · {activePeriodLabel}
                 </p>
               </div>
 
-              <div className="flex items-center space-x-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs px-3 py-1 bg-slate-800 text-emerald-400 rounded-lg font-mono font-medium border border-slate-700">
                   {activeBranchName}
+                </span>
+                <span className="text-xs px-3 py-1 bg-slate-800 text-slate-200 rounded-lg font-mono font-medium border border-slate-700">
+                  {activePeriodLabel}
                 </span>
 
                 <div className={`flex items-center space-x-1.5 px-3 py-1 rounded-lg text-xs font-bold border ${
@@ -863,12 +1225,17 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                   Statement of Operations
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  CDA Standard: Gross Operating Revenues - Operating Expenses = Net Surplus for Allocation
+                  CDA Standard: Gross Operating Revenues - Operating Expenses = Net Surplus · {activePeriodLabel}
                 </p>
               </div>
-              <span className="text-xs px-3 py-1 bg-slate-800 text-emerald-400 rounded-lg font-mono font-medium border border-slate-700">
-                {activeBranchName}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs px-3 py-1 bg-slate-800 text-emerald-400 rounded-lg font-mono font-medium border border-slate-700">
+                  {activeBranchName}
+                </span>
+                <span className="text-xs px-3 py-1 bg-slate-800 text-slate-200 rounded-lg font-mono font-medium border border-slate-700">
+                  {activePeriodLabel}
+                </span>
+              </div>
             </div>
 
             {/* Top Operational Metrics */}
@@ -1013,12 +1380,17 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               <div>
                 <h3 className="text-sm font-bold text-white">CDA Statutory Reserve Distribution</h3>
                 <p className="text-xs text-slate-400">
-                  Automatic allocation of Net Surplus based on configured cooperative statutory percentages.
+                  Automatic allocation of Net Surplus based on configured cooperative statutory percentages · {activePeriodLabel}.
                 </p>
               </div>
-              <span className="text-xs px-2.5 py-1 bg-slate-800 text-emerald-400 rounded-lg font-mono">
-                {activeBranchName}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs px-2.5 py-1 bg-slate-800 text-emerald-400 rounded-lg font-mono">
+                  {activeBranchName}
+                </span>
+                <span className="text-xs px-2.5 py-1 bg-slate-800 text-slate-200 rounded-lg font-mono">
+                  {activePeriodLabel}
+                </span>
+              </div>
             </div>
 
             <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-4 shadow-sm">

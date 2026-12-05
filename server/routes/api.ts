@@ -6998,19 +6998,92 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
 // 19. DYNAMIC FINANCIAL REPORTS (Req 22, 23, Test 13)
 // ==========================================
 
-// Trial Balance generated dynamically from General Ledger journal lines
-router.get('/reports/trial-balance', (req: Request, res: Response) => {
-  const { branch_id, as_of_date } = req.query;
-  const accounts = db.getTable('chart_of_accounts') || [];
+function resolveFinancialReportScope(req: Request) {
+  const period_id = (req.query.period_id as string) || '';
+  const fiscal_year = (req.query.fiscal_year as string) || '';
+  const start_date = (req.query.start_date || req.query.date_from) as string | undefined;
+  const end_date = (req.query.end_date || req.query.date_to) as string | undefined;
+  const as_of_date = (req.query.as_of_date || req.query.asOfDate) as string | undefined;
+  const branch_id = (req.query.branch_id as string) || undefined;
+
+  const periods = db.getTable('accounting_periods') || [];
+  const selectedPeriod = (period_id && period_id !== 'all')
+    ? periods.find((p: any) => p.id === period_id) || null
+    : null;
+
+  let effectiveStart: string | undefined = start_date || selectedPeriod?.start_date;
+  let effectiveEnd: string | undefined = end_date || selectedPeriod?.end_date;
+
+  if (!effectiveStart && !effectiveEnd && fiscal_year && fiscal_year !== 'all') {
+    const fy = String(fiscal_year).trim();
+    effectiveStart = `${fy}-01-01`;
+    effectiveEnd = `${fy}-12-31`;
+  }
+
   let journalEntries = (db.getTable('journal_entries') || []).filter(
     (j: any) => String(j.status || 'Posted').toLowerCase() !== 'reversed'
   );
-  if (as_of_date && typeof as_of_date === 'string') {
-    journalEntries = journalEntries.filter((j: any) => (j.posting_date || '') <= as_of_date);
-  }
+
   if (branch_id && branch_id !== 'all') {
     journalEntries = journalEntries.filter((j: any) => j.branch_id === branch_id);
   }
+
+  journalEntries = journalEntries.filter((j: any) => {
+    const entryDate = String(j.posting_date || j.posted_at || '').slice(0, 10);
+    if (selectedPeriod) {
+      if (j.period_id === selectedPeriod.id) {
+        if (as_of_date && entryDate && entryDate > as_of_date) return false;
+        return true;
+      }
+      if (effectiveStart && effectiveEnd) {
+        const upper = as_of_date && as_of_date < effectiveEnd ? as_of_date : effectiveEnd;
+        return entryDate >= effectiveStart && entryDate <= upper;
+      }
+      return false;
+    }
+    if (effectiveStart && (!entryDate || entryDate < effectiveStart)) return false;
+    if (effectiveEnd && (!entryDate || entryDate > effectiveEnd)) return false;
+    if (as_of_date && entryDate && entryDate > as_of_date) return false;
+    return true;
+  });
+
+  const periodMeta = selectedPeriod
+    ? selectedPeriod
+    : (fiscal_year && fiscal_year !== 'all')
+      ? {
+          id: `fy_${fiscal_year}`,
+          name: `Fiscal Year ${fiscal_year}`,
+          fiscal_year: String(fiscal_year),
+          start_date: effectiveStart,
+          end_date: effectiveEnd,
+        }
+      : (effectiveStart || effectiveEnd)
+        ? {
+            id: 'custom',
+            name: `${effectiveStart || 'Beginning'} to ${effectiveEnd || 'Present'}`,
+            start_date: effectiveStart || null,
+            end_date: effectiveEnd || null,
+          }
+        : null;
+
+  return {
+    journalEntries,
+    periodMeta,
+    filters: {
+      period_id: period_id || null,
+      fiscal_year: fiscal_year || null,
+      start_date: effectiveStart || null,
+      end_date: effectiveEnd || null,
+      as_of_date: as_of_date || null,
+      branch_id: branch_id || 'all',
+    },
+  };
+}
+
+// Trial Balance generated dynamically from General Ledger journal lines
+router.get('/reports/trial-balance', (req: Request, res: Response) => {
+  const { journalEntries, periodMeta, filters } = resolveFinancialReportScope(req);
+  const accounts = db.getTable('chart_of_accounts') || [];
   const activeEntryIds = new Set(journalEntries.map((j: any) => j.id));
   const journalLines = (db.getTable('journal_lines') || []).filter((l: any) => activeEntryIds.has(l.journal_entry_id));
 
@@ -7088,6 +7161,9 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
   res.json({
     success: true,
     data: {
+      period: periodMeta,
+      filters,
+      has_posted_entries: journalEntries.length > 0,
       balances,
       accounts: balances, // alias for backwards compatibility
       total_debit: totalDebit,
@@ -7101,19 +7177,8 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
 
 // Dynamic Financial Statements (Statement of Financial Position & Statement of Operations)
 router.get('/reports/financial-statements', (req: Request, res: Response) => {
-  const { branch_id, as_of_date } = req.query;
+  const { journalEntries, periodMeta, filters } = resolveFinancialReportScope(req);
   const accounts = db.getTable('chart_of_accounts') || [];
-  let journalEntries = (db.getTable('journal_entries') || []).filter(
-    (j: any) => String(j.status || 'Posted').toLowerCase() !== 'reversed'
-  );
-
-  if (as_of_date && typeof as_of_date === 'string') {
-    journalEntries = journalEntries.filter((j: any) => (j.posting_date || '') <= as_of_date);
-  }
-
-  if (branch_id && branch_id !== 'all') {
-    journalEntries = journalEntries.filter((j: any) => j.branch_id === branch_id);
-  }
 
   const activeEntryIds = new Set(journalEntries.map((j: any) => j.id));
   const journalLines = (db.getTable('journal_lines') || []).filter((l: any) => activeEntryIds.has(l.journal_entry_id));
@@ -7288,6 +7353,9 @@ router.get('/reports/financial-statements', (req: Request, res: Response) => {
   res.json({
     success: true,
     data: {
+      period: periodMeta,
+      filters,
+      has_posted_entries: journalEntries.length > 0,
       statement_of_financial_position: {
         categories: [
           { category: 'Current Assets', accounts: currentAssets, total: totalCurrentAssets },
@@ -7571,17 +7639,18 @@ router.get(['/accounting-periods', '/api/accounting-periods', '/config/accountin
 // 2. Journal entries report filtered by accounting period or date range, with GL account and member details
 router.get(['/reports/journal-entries', '/api/reports/journal-entries', '/reports/journal-entries/:period_id', '/api/reports/journal-entries/:period_id'], (req: Request, res: Response) => {
   const period_id = req.params.period_id || (req.query.period_id as string);
+  const fiscal_year = req.query.fiscal_year as string;
   const branch_id = (req.query.branch_id as string) || getEffectiveBranchId(req);
   const member_id = req.query.member_id as string;
-  const start_date = req.query.start_date as string;
-  const end_date = req.query.end_date as string;
+  const start_date = (req.query.start_date || req.query.date_from) as string;
+  const end_date = (req.query.end_date || req.query.date_to) as string;
   const gl_accounts = req.query.gl_account_ids ? String(req.query.gl_account_ids).split(',') : null;
 
   const periods = db.getTable('accounting_periods') || [];
   const selectedPeriod = (period_id && period_id !== 'all') ? periods.find(p => p.id === period_id) : null;
 
-  const effectiveStart = start_date || selectedPeriod?.start_date;
-  const effectiveEnd = end_date || selectedPeriod?.end_date;
+  const effectiveStart = start_date || selectedPeriod?.start_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-01-01` : undefined);
+  const effectiveEnd = end_date || selectedPeriod?.end_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-12-31` : undefined);
 
   const allEntries = db.getTable('journal_entries') || [];
   const allLines = db.getTable('journal_lines') || [];
@@ -7752,16 +7821,17 @@ router.get(['/reports/journal-entries', '/api/reports/journal-entries', '/report
 // 3. Member transactions report filtered by accounting period, branch, member, and GL accounts
 router.get(['/reports/member-transactions', '/api/reports/member-transactions'], (req: Request, res: Response) => {
   const period_id = req.query.period_id as string;
+  const fiscal_year = req.query.fiscal_year as string;
   const branch_id = (req.query.branch_id as string) || getEffectiveBranchId(req);
   const member_id = req.query.member_id as string;
-  const start_date = req.query.start_date as string;
-  const end_date = req.query.end_date as string;
+  const start_date = (req.query.start_date || req.query.date_from) as string;
+  const end_date = (req.query.end_date || req.query.date_to) as string;
   const gl_accounts = req.query.gl_account_ids ? String(req.query.gl_account_ids).split(',') : null;
 
   const periods = db.getTable('accounting_periods') || [];
   const selectedPeriod = (period_id && period_id !== 'all') ? periods.find(p => p.id === period_id) : null;
-  const effectiveStart = start_date || selectedPeriod?.start_date;
-  const effectiveEnd = end_date || selectedPeriod?.end_date;
+  const effectiveStart = start_date || selectedPeriod?.start_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-01-01` : undefined);
+  const effectiveEnd = end_date || selectedPeriod?.end_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-12-31` : undefined);
 
   const members = db.getTable('members') || [];
   const savingsTx = db.getTable('savings_transactions') || [];
@@ -8030,6 +8100,7 @@ router.get(['/reports/member-transactions', '/api/reports/member-transactions'],
 // 4. Subsidiary Ledger (SL) Report covering Loans, Savings, Share Capital (CBU), and ALL GL/Cash/Member Subsidiaries
 router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (req: Request, res: Response) => {
   const period_id = req.query.period_id as string;
+  const fiscal_year = req.query.fiscal_year as string;
   const branch_id = (req.query.branch_id as string) || getEffectiveBranchId(req);
   const member_id = req.query.member_id as string;
   const ledger_type = String(req.query.ledger_type || 'all').toLowerCase();
@@ -8040,8 +8111,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
 
   const periods = db.getTable('accounting_periods') || [];
   const selectedPeriod = (period_id && period_id !== 'all') ? periods.find(p => p.id === period_id) : null;
-  const effectiveStart = start_date || selectedPeriod?.start_date;
-  const effectiveEnd = end_date || selectedPeriod?.end_date;
+  const effectiveStart = start_date || selectedPeriod?.start_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-01-01` : undefined);
+  const effectiveEnd = end_date || selectedPeriod?.end_date || (fiscal_year && fiscal_year !== 'all' ? `${fiscal_year}-12-31` : undefined);
 
   const date_scope = req.query.date_scope
     ? String(req.query.date_scope).toLowerCase()

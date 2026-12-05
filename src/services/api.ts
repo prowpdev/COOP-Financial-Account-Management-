@@ -1041,12 +1041,66 @@ getLoanApplications: async (params?: {
     }>(`/accounting/reconciliation${branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : ''}`),
 
   // Reports
-  getTrialBalance: (branch_id?: string) =>
-    fetchApi<{ success: boolean; data: any }>(`/reports/trial-balance${branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : ''}`),
-  getFinancialStatements: (branch_id?: string) =>
-    fetchApi<{ success: boolean; data: any }>(`/reports/financial-statements${branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : ''}`),
-  getFinancialReport: async (type: string, branch_id?: string) => {
-    const q = branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : '';
+  getTrialBalance: (
+    branch_id?: string,
+    filters?: {
+      period_id?: string;
+      fiscal_year?: string;
+      start_date?: string;
+      end_date?: string;
+      as_of_date?: string;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (branch_id && branch_id !== 'all') params.set('branch_id', branch_id);
+    if (filters?.period_id && filters.period_id !== 'all') params.set('period_id', filters.period_id);
+    if (filters?.fiscal_year && filters.fiscal_year !== 'all') params.set('fiscal_year', filters.fiscal_year);
+    if (filters?.start_date) params.set('start_date', filters.start_date);
+    if (filters?.end_date) params.set('end_date', filters.end_date);
+    if (filters?.as_of_date) params.set('as_of_date', filters.as_of_date);
+    const qs = params.toString();
+    return fetchApi<{ success: boolean; data: any }>(`/reports/trial-balance${qs ? `?${qs}` : ''}`);
+  },
+  getFinancialStatements: (
+    branch_id?: string,
+    filters?: {
+      period_id?: string;
+      fiscal_year?: string;
+      start_date?: string;
+      end_date?: string;
+      as_of_date?: string;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (branch_id && branch_id !== 'all') params.set('branch_id', branch_id);
+    if (filters?.period_id && filters.period_id !== 'all') params.set('period_id', filters.period_id);
+    if (filters?.fiscal_year && filters.fiscal_year !== 'all') params.set('fiscal_year', filters.fiscal_year);
+    if (filters?.start_date) params.set('start_date', filters.start_date);
+    if (filters?.end_date) params.set('end_date', filters.end_date);
+    if (filters?.as_of_date) params.set('as_of_date', filters.as_of_date);
+    const qs = params.toString();
+    return fetchApi<{ success: boolean; data: any }>(`/reports/financial-statements${qs ? `?${qs}` : ''}`);
+  },
+  getFinancialReport: async (
+    type: string,
+    branch_id?: string,
+    filters?: {
+      period_id?: string;
+      fiscal_year?: string;
+      start_date?: string;
+      end_date?: string;
+      as_of_date?: string;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (branch_id && branch_id !== 'all') params.set('branch_id', branch_id);
+    if (filters?.period_id && filters.period_id !== 'all') params.set('period_id', filters.period_id);
+    if (filters?.fiscal_year && filters.fiscal_year !== 'all') params.set('fiscal_year', filters.fiscal_year);
+    if (filters?.start_date) params.set('start_date', filters.start_date);
+    if (filters?.end_date) params.set('end_date', filters.end_date);
+    if (filters?.as_of_date) params.set('as_of_date', filters.as_of_date);
+    const qs = params.toString();
+    const q = qs ? `?${qs}` : '';
     const normalizeAcc = (a: any) => ({
       ...a,
       code: String(a.code ?? a.account_code ?? ''),
@@ -1063,6 +1117,8 @@ getLoanApplications: async (params?: {
       return {
         success: true,
         data: {
+          period: res.data?.period || null,
+          filters: res.data?.filters || null,
           accounts: rawAccounts.map(normalizeAcc),
           total_debit: Number(res.data?.total_debit || 0),
           total_credit: Number(res.data?.total_credit || 0),
@@ -1091,6 +1147,8 @@ getLoanApplications: async (params?: {
       return {
         success: true,
         data: {
+          period: res.data?.period || null,
+          filters: res.data?.filters || null,
           categories: pos?.categories || [],
           assets,
           total_assets: totalAssets,
@@ -1122,6 +1180,8 @@ getLoanApplications: async (params?: {
       return {
         success: true,
         data: {
+          period: res.data?.period || null,
+          filters: res.data?.filters || null,
           categories: ops?.categories || [],
           revenues: rev,
           total_revenue: totalRev,
@@ -1138,6 +1198,8 @@ getLoanApplications: async (params?: {
       return {
         success: true,
         data: {
+          period: res.data?.period || null,
+          filters: res.data?.filters || null,
           net_surplus: net,
           reserve_fund: Number((net * 0.10).toFixed(2)),
           education_training_fund: Number((net * 0.05).toFixed(2)),
@@ -1521,6 +1583,7 @@ deleteMemberType : async (id) =>{
   },
   getReportJournalEntries: async (params?: {
     period_id?: string;
+    fiscal_year?: string;
     branch_id?: string;
     member_id?: string;
     start_date?: string;
@@ -1529,6 +1592,7 @@ deleteMemberType : async (id) =>{
   }) => {
     const queryParts: string[] = [];
     if (params?.period_id) queryParts.push(`period_id=${encodeURIComponent(params.period_id)}`);
+    if (params?.fiscal_year && params.fiscal_year !== 'all') queryParts.push(`fiscal_year=${encodeURIComponent(params.fiscal_year)}`);
     if (params?.branch_id && params.branch_id !== 'all') queryParts.push(`branch_id=${encodeURIComponent(params.branch_id)}`);
     if (params?.member_id && params.member_id !== 'all') queryParts.push(`member_id=${encodeURIComponent(params.member_id)}`);
     if (params?.start_date) queryParts.push(`start_date=${encodeURIComponent(params.start_date)}`);
@@ -1551,6 +1615,7 @@ deleteMemberType : async (id) =>{
   },
   getReportMemberTransactions: async (params?: {
     period_id?: string;
+    fiscal_year?: string;
     branch_id?: string;
     member_id?: string;
     start_date?: string;
@@ -1559,6 +1624,7 @@ deleteMemberType : async (id) =>{
   }) => {
     const queryParts: string[] = [];
     if (params?.period_id) queryParts.push(`period_id=${encodeURIComponent(params.period_id)}`);
+    if (params?.fiscal_year && params.fiscal_year !== 'all') queryParts.push(`fiscal_year=${encodeURIComponent(params.fiscal_year)}`);
     if (params?.branch_id && params.branch_id !== 'all') queryParts.push(`branch_id=${encodeURIComponent(params.branch_id)}`);
     if (params?.member_id && params.member_id !== 'all') queryParts.push(`member_id=${encodeURIComponent(params.member_id)}`);
     if (params?.start_date) queryParts.push(`start_date=${encodeURIComponent(params.start_date)}`);
@@ -1580,6 +1646,7 @@ deleteMemberType : async (id) =>{
   },
   getSubsidiaryLedgerReport: async (params?: {
     period_id?: string;
+    fiscal_year?: string;
     branch_id?: string;
     member_id?: string;
     ledger_type?: string;
@@ -1591,6 +1658,7 @@ deleteMemberType : async (id) =>{
   }) => {
     const queryParts: string[] = [];
     if (params?.period_id) queryParts.push(`period_id=${encodeURIComponent(params.period_id)}`);
+    if (params?.fiscal_year && params.fiscal_year !== 'all') queryParts.push(`fiscal_year=${encodeURIComponent(params.fiscal_year)}`);
     if (params?.branch_id && params.branch_id !== 'all') queryParts.push(`branch_id=${encodeURIComponent(params.branch_id)}`);
     if (params?.member_id && params.member_id !== 'all') queryParts.push(`member_id=${encodeURIComponent(params.member_id)}`);
     if (params?.ledger_type && params.ledger_type !== 'all') queryParts.push(`ledger_type=${encodeURIComponent(params.ledger_type)}`);
