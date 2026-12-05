@@ -18,8 +18,10 @@ import {
   DollarSign,
   Activity,
   Scale,
-  Pencil
+  Pencil,
+  Upload
 } from 'lucide-react';
+import { JournalEntryImportModal } from './JournalEntryImportModal';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { AccountLedgerReport } from '../reports/AccountLedgerReport';
 import { AccountingMappingsView } from '../config/AccountingMappingsView';
@@ -72,6 +74,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
   const [isLoading, setIsLoading] = useState(true);
   const [isCreatingJV, setIsCreatingJV] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isSubmittingJV, setIsSubmittingJV] = useState(false);
   const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
   const [editingVoucherNumber, setEditingVoucherNumber] = useState<string | null>(null);
@@ -920,6 +923,15 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>New CDV (CDJ)</span>
             </button>
+            <button
+              id="btn-import-journals-csv"
+              onClick={() => setIsImportModalOpen(true)}
+              className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
+              title="Bulk import Journal Vouchers (JV, OR, CDV) from CSV"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import CSV</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1660,6 +1672,23 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
             } else {
               setErrorMsg(msg);
             }
+          }}
+        />
+      )}
+      {isImportModalOpen && (
+        <JournalEntryImportModal
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          accounts={accounts}
+          branches={branches}
+          members={propMembers && propMembers.length > 0 ? propMembers : membersList}
+          selectedBranchId={selectedBranch}
+          currentUser={currentUser}
+          onImportSuccess={(result) => {
+            setSuccessMsg(result.message || `Imported ${result.inserted} journal voucher(s).`);
+            setTimeout(() => setSuccessMsg(null), 6000);
+            loadJournals();
+            window.dispatchEvent(new CustomEvent('coop:data-changed'));
           }}
         />
       )}

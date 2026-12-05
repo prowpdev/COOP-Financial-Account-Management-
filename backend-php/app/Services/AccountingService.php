@@ -1541,4 +1541,430 @@ public function deleteAccountingPeriod(string $id): bool
 
         return $csv !== false ? $csv : '';
     }
+
+    /**
+     * Batch import balanced Journal Vouchers (JV, OR, CDJ) from CSV / structured rows.
+     */
+    public function importJournals(array $data, ?string $performedBy = null): array
+    {
+        $rawEntries = $data['entries'] ?? [];
+        if (!is_array($rawEntries) || count($rawEntries) === 0) {
+            throw new \InvalidArgumentException('At least one balanced journal entry is required to import.');
+        }
+
+        $defaultBranchId = isset($data['branch_id']) && $data['branch_id'] !== 'all' ? trim((string)$data['branch_id']) : '';
+        $actorName = trim((string)($performedBy ?? $data['performed_by'] ?? 'Accountant'));
+        if ($actorName === '') {
+            $actorName = 'Accountant';
+        }
+
+        // Lookup tables
+        $coaRows = $this->getChartOfAccounts();
+        $accountByKey = [];
+        foreach ($coaRows as $acc) {
+            if (!empty($acc['id'])) {
+                $accountByKey[strtolower((string)$acc['id'])] = $acc;
+            }
+            if (!empty($acc['account_code'])) {
+                $accountByKey[strtolower(trim((string)$acc['account_code']))] = $acc;
+            }
+            if (!empty($acc['code'])) {
+                $accountByKey[strtolower(trim((string)$acc['code']))] = $acc;
+            }
+            if (!empty($acc['name'])) {
+                $accountByKey[strtolower(trim((string)$acc['name']))] = $acc;
+            }
+        }
+
+        $periods = $this->db->query("SELECT * FROM accounting_periods")->fetchAll(PDO::FETCH_ASSOC);
+        $branches = $this->db->query("SELECT * FROM branches")->fetchAll(PDO::FETCH_ASSOC);
+        $members = $this->db->query("SELECT id, member_no, first_name, last_name, branch_id FROM members")->fetchAll(PDO::FETCH_ASSOC);
+
+        $memberByKey = [];
+        foreach ($members as $m) {
+            if (!empty($m['id'])) {
+                $memberByKey[strtolower((string)$m['id'])] = $m;
+            }
+            if (!empty($m['member_no'])) {
+                $memberByKey[strtolower(trim((string)$m['member_no']))] = $m;
+            }
+        }
+
+        $existingVoucherStmt = $this->db->query("SELECT voucher_number FROM journal_entries WHERE voucher_number IS NOT NULL AND voucher_number != ''");
+        $existingVoucherSet = [];
+        foreach ($existingVoucherStmt->fetchAll(PDO::FETCH_COLUMN) as $vNo) {
+            $existingVoucherSet[strtoupper(trim((string)$vNo))] = true;
+        }
+
+        // Inspect optional columns on journal_entries & journal_lines
+        $jeCols = [];
+        try {
+            $colStmt = $this->db->query("SHOW COLUMNS FROM `journal_entries`");
+            while ($col = $colStmt->fetch(PDO::FETCH_ASSOC)) {
+                $jeCols[strtolower((string)$col['Field'])] = true;
+            }
+        } catch (\Throwable) {
+            $jeCols = [];
+        }
+
+        $jlCols = [];
+        try {
+            $colStmt2 = $this->db->query("SHOW COLUMNS FROM `journal_lines`");
+            while ($col = $colStmt2->fetch(PDO::FETCH_ASSOC)) {
+                $jlCols[strtolower((string)$col['Field'])] = true;
+            }
+        } catch (\Throwable) {
+            $jlCols = [];
+        }
+
+        $isCbuAccount = function (array $acc): bool {
+            $code = (string)($acc['account_code'] ?? $acc['code'] ?? '');
+            $name = strtolower((string)($acc['name'] ?? ''));
+            $group = strtolower((string)($acc['report_group'] ?? ''));
+            if (str_starts_with($code, '311') || str_starts_with($code, '312') || $code === '3010' || $code === '3100') {
+                return true;
+            }
+            if (str_contains($name, 'paid-up') || str_contains($name, 'paid up') || str_contains($name, 'cbu')) {
+                return true;
+            }
+            if (str_contains($name, 'share capital') && !str_contains($name, 'unpaid') && !str_contains($name, 'unissued')) {
+                return true;
+            }
+            return str_contains($group, 'paid-up') || str_contains($group, 'share capital');
+        };
+
+        $createdEntries = [];
+        $errors = [];
+        $skipped = 0;
+
+        $this->db->beginTransaction();
+
+        try {
+            foreach ($rawEntries as $idx => $item) {
+                $label = !empty($item['voucher_number'])
+                    ? 'Voucher ' . (string)$item['voucher_number']
+                    : 'Entry #' . ($idx + 1);
+
+                $postingDate = trim((string)($item['posting_date'] ?? ''));
+                $dateObj = \DateTimeImmutable::createFromFormat('!Y-m-d', $postingDate);
+                if (!$dateObj || $dateObj->format('Y-m-d') !== $postingDate) {
+                    $errors[] = "{$label}: Valid posting date (YYYY-MM-DD) is required.";
+                    $skipped++;
+                    continue;
+                }
+
+                $targetPeriod = null;
+                foreach ($periods as $p) {
+                    if ($postingDate >= (string)$p['start_date'] && $postingDate <= (string)$p['end_date']) {
+                        $targetPeriod = $p;
+                        break;
+                    }
+                }
+                if ($targetPeriod && strcasecmp((string)($targetPeriod['status'] ?? ''), 'Closed') === 0) {
+                    $errors[] = "{$label}: Accounting period \"{$targetPeriod['name']}\" is CLOSED.";
+                    $skipped++;
+                    continue;
+                }
+
+                $desc = trim((string)($item['description'] ?? ''));
+                if ($desc === '') {
+                    $errors[] = "{$label}: Transaction particulars / description is required.";
+                    $skipped++;
+                    continue;
+                }
+
+                $rawLines = $item['lines'] ?? [];
+                if (!is_array($rawLines) || count($rawLines) < 2) {
+                    $errors[] = "{$label}: At least 2 journal lines are required.";
+                    $skipped++;
+                    continue;
+                }
+
+                $lineError = null;
+                $normalizedLines = [];
+                foreach ($rawLines as $li => $l) {
+                    $lookup = strtolower(trim((string)($l['account_id'] ?? $l['account_code'] ?? '')));
+                    $matchedAcc = $accountByKey[$lookup] ?? null;
+                    if (!$matchedAcc) {
+                        $missingCode = (string)($l['account_code'] ?? $l['account_id'] ?? 'empty');
+                        $lineError = "{$label} (line " . ($li + 1) . "): GL account \"{$missingCode}\" was not found.";
+                        break;
+                    }
+
+                    $debit = round((float)($l['debit'] ?? 0), 2);
+                    $credit = round((float)($l['credit'] ?? 0), 2);
+                    if ($debit < 0 || $credit < 0) {
+                        $lineError = "{$label} (line " . ($li + 1) . "): Amounts cannot be negative.";
+                        break;
+                    }
+                    if ($debit === 0.0 && $credit === 0.0) {
+                        $lineError = "{$label} (line " . ($li + 1) . "): Each line must have a positive debit or credit amount.";
+                        break;
+                    }
+
+                    $subType = isset($l['subsidiary_type']) && trim((string)$l['subsidiary_type']) !== ''
+                        ? trim((string)$l['subsidiary_type'])
+                        : null;
+                    $subId = isset($l['subsidiary_id']) && trim((string)$l['subsidiary_id']) !== ''
+                        ? trim((string)$l['subsidiary_id'])
+                        : null;
+
+                    if ($subId !== null && ($subType === null || strcasecmp($subType, 'Member') === 0)) {
+                        $memMatch = $memberByKey[strtolower($subId)] ?? null;
+                        if ($memMatch) {
+                            $subType = 'Member';
+                            $subId = (string)$memMatch['id'];
+                        }
+                    }
+
+                    $normalizedLines[] = [
+                        'account'         => $matchedAcc,
+                        'debit'           => $debit,
+                        'credit'          => $credit,
+                        'subsidiary_type' => $subType,
+                        'subsidiary_id'   => $subId,
+                    ];
+                }
+
+                if ($lineError !== null) {
+                    $errors[] = $lineError;
+                    $skipped++;
+                    continue;
+                }
+
+                $totalDebit = round(array_sum(array_column($normalizedLines, 'debit')), 2);
+                $totalCredit = round(array_sum(array_column($normalizedLines, 'credit')), 2);
+                if ($totalDebit <= 0 || abs($totalDebit - $totalCredit) >= 0.01) {
+                    $errors[] = sprintf(
+                        '%s: Out of balance (Debit %.2f vs Credit %.2f).',
+                        $label,
+                        $totalDebit,
+                        $totalCredit
+                    );
+                    $skipped++;
+                    continue;
+                }
+
+                $reqBranchRaw = trim((string)($item['branch_id'] ?? $defaultBranchId));
+                $branch = $branches[0] ?? ['id' => 'branch_tar', 'code' => 'TAR'];
+                if ($reqBranchRaw !== '') {
+                    foreach ($branches as $b) {
+                        if (
+                            $b['id'] === $reqBranchRaw
+                            || strcasecmp((string)($b['code'] ?? ''), $reqBranchRaw) === 0
+                            || strcasecmp((string)($b['name'] ?? ''), $reqBranchRaw) === 0
+                        ) {
+                            $branch = $b;
+                            break;
+                        }
+                    }
+                }
+                $branchId = (string)($branch['id'] ?? 'branch_tar');
+                $branchCode = (string)($branch['code'] ?? 'MAIN');
+
+                $vTypeRaw = strtoupper(trim((string)($item['voucher_type'] ?? 'JV')));
+                if (in_array($vTypeRaw, ['CD', 'CDJ', 'CDV'], true)) {
+                    $voucherPrefix = 'CD';
+                    $defaultRefType = 'CASH_DISBURSEMENT';
+                } elseif (in_array($vTypeRaw, ['OR', 'CRJ'], true)) {
+                    $voucherPrefix = 'OR';
+                    $defaultRefType = 'CASH_RECEIPT';
+                } else {
+                    $voucherPrefix = 'JV';
+                    $defaultRefType = 'JOURNAL_IMPORT';
+                }
+
+                $voucherNo = trim((string)($item['voucher_number'] ?? ''));
+                if ($voucherNo !== '') {
+                    if (isset($existingVoucherSet[strtoupper($voucherNo)])) {
+                        $errors[] = "{$label}: Voucher number \"{$voucherNo}\" already exists (skipped duplicate).";
+                        $skipped++;
+                        continue;
+                    }
+                } else {
+                    $voucherNo = "{$voucherPrefix}-{$branchCode}-" . date('Ymd', strtotime($postingDate)) . '-' . str_pad((string)($idx + 1), 4, '0', STR_PAD_LEFT) . '-' . strtoupper(bin2hex(random_bytes(2)));
+                }
+                $existingVoucherSet[strtoupper($voucherNo)] = true;
+
+                $resolvedMemberId = !empty($item['member_id']) ? trim((string)$item['member_id']) : null;
+                $resolvedMemberName = null;
+                if ($resolvedMemberId === null) {
+                    foreach ($normalizedLines as $nl) {
+                        if ($nl['subsidiary_type'] === 'Member' && !empty($nl['subsidiary_id'])) {
+                            $resolvedMemberId = (string)$nl['subsidiary_id'];
+                            break;
+                        }
+                    }
+                }
+                if ($resolvedMemberId !== null) {
+                    $memMatch = $memberByKey[strtolower($resolvedMemberId)] ?? null;
+                    if ($memMatch) {
+                        $resolvedMemberId = (string)$memMatch['id'];
+                        $resolvedMemberName = trim(($memMatch['first_name'] ?? '') . ' ' . ($memMatch['last_name'] ?? ''));
+                    }
+                }
+
+                $refType = !empty($item['reference_type']) ? trim((string)$item['reference_type']) : $defaultRefType;
+                $refId = !empty($item['reference_id']) ? trim((string)$item['reference_id']) : $voucherNo;
+                $periodId = $targetPeriod['id'] ?? 'period_current';
+                $jvId = 'jv_imp_' . bin2hex(random_bytes(6));
+
+                // Dynamic INSERT matching existing journal_entries schema
+                $cols = [
+                    'id'             => $jvId,
+                    'voucher_number' => $voucherNo,
+                    'branch_id'      => $branchId,
+                    'posting_date'   => $postingDate,
+                    'reference_type' => $refType,
+                    'description'    => $desc,
+                    'total_debit'    => $totalDebit,
+                    'total_credit'   => $totalCredit,
+                    'period_id'      => $periodId,
+                    'status'         => 'Posted',
+                    'created_by'     => $actorName,
+                ];
+                if (isset($jeCols['voucher_type'])) {
+                    $cols['voucher_type'] = $voucherPrefix;
+                }
+                if (isset($jeCols['reference_id'])) {
+                    $cols['reference_id'] = $refId;
+                }
+                if (isset($jeCols['member_id'])) {
+                    $cols['member_id'] = $resolvedMemberId;
+                }
+
+                $colNames = array_keys($cols);
+                $placeholders = array_map(fn($c) => ':' . $c, $colNames);
+                $jeSql = 'INSERT INTO journal_entries (' . implode(', ', $colNames) . ') VALUES (' . implode(', ', $placeholders) . ')';
+                $jeStmt = $this->db->prepare($jeSql);
+                $jeParams = [];
+                foreach ($cols as $k => $v) {
+                    $jeParams[':' . $k] = $v;
+                }
+                $jeStmt->execute($jeParams);
+
+                $insertedLines = [];
+                $hasBranchOnJl = isset($jlCols['branch_id']);
+                $jlSql = $hasBranchOnJl
+                    ? 'INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id, branch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                    : 'INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id) VALUES (?, ?, ?, ?, ?, ?, ?)';
+                $jlStmt = $this->db->prepare($jlSql);
+
+                $memberShareCredits = [];
+                foreach ($normalizedLines as $nl) {
+                    $jlId = 'jl_' . bin2hex(random_bytes(6));
+                    $subType = $nl['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
+                    $subId = $nl['subsidiary_id'] ?: $resolvedMemberId;
+                    $params = [$jlId, $jvId, $nl['account']['id'], $nl['debit'], $nl['credit'], $subType, $subId];
+                    if ($hasBranchOnJl) {
+                        $params[] = $branchId;
+                    }
+                    $jlStmt->execute($params);
+
+                    $insertedLines[] = [
+                        'id'               => $jlId,
+                        'journal_entry_id' => $jvId,
+                        'account_id'       => $nl['account']['id'],
+                        'account_code'     => $nl['account']['account_code'] ?? $nl['account']['code'] ?? '',
+                        'account_name'     => $nl['account']['name'] ?? 'Account',
+                        'debit'            => $nl['debit'],
+                        'credit'           => $nl['credit'],
+                        'subsidiary_type'  => $subType,
+                        'subsidiary_id'    => $subId,
+                    ];
+
+                    if ($nl['credit'] > 0 && $isCbuAccount($nl['account'])) {
+                        $targetMemId = ($subType === 'Member' && $subId) ? $subId : $resolvedMemberId;
+                        if ($targetMemId) {
+                            $memberShareCredits[$targetMemId] = ($memberShareCredits[$targetMemId] ?? 0.0) + $nl['credit'];
+                        }
+                    }
+                }
+
+                // Sync Share Capital (CBU) sub-ledger if member credited 3110/3120
+                foreach ($memberShareCredits as $targetMemId => $shareCredit) {
+                    if ($shareCredit <= 0) {
+                        continue;
+                    }
+                    $cbuStmt = $this->db->prepare('SELECT * FROM share_capital_accounts WHERE member_id = ? LIMIT 1');
+                    $cbuStmt->execute([$targetMemId]);
+                    $cbuAcc = $cbuStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($cbuAcc) {
+                        $parVal = (float)($cbuAcc['par_value'] ?? 100);
+                        if ($parVal <= 0) {
+                            $parVal = 100.0;
+                        }
+                        $addedShares = max(1, (int)floor($shareCredit / $parVal));
+                        $newPaidShares = (int)($cbuAcc['paid_up_shares'] ?? 0) + $addedShares;
+                        $newPaidAmount = round((float)($cbuAcc['paid_up_amount'] ?? 0) + $shareCredit, 2);
+                        $newSubShares = max((int)($cbuAcc['subscribed_shares'] ?? 0), $newPaidShares);
+
+                        $updCbu = $this->db->prepare('UPDATE share_capital_accounts SET paid_up_shares = ?, paid_up_amount = ?, subscribed_shares = ?, subscribed_amount = ? WHERE id = ?');
+                        $updCbu->execute([$newPaidShares, $newPaidAmount, $newSubShares, $newSubShares * $parVal, $cbuAcc['id']]);
+
+                        $txId = 'sct_imp_' . bin2hex(random_bytes(6));
+                        $insTx = $this->db->prepare("
+                            INSERT INTO share_capital_transactions (
+                                id, share_capital_account_id, share_account_id, member_id,
+                                type, transaction_type, shares, amount, balance_after,
+                                reference_no, receipt_no, transaction_date, notes, created_at
+                            ) VALUES (?, ?, ?, ?, 'PAYMENT', 'PAYMENT', ?, ?, ?, ?, ?, ?, ?, NOW())
+                        ");
+                        $insTx->execute([
+                            $txId,
+                            $cbuAcc['id'],
+                            $cbuAcc['id'],
+                            $targetMemId,
+                            $addedShares,
+                            $shareCredit,
+                            $newPaidAmount,
+                            $voucherNo,
+                            $voucherNo,
+                            $postingDate,
+                            "Imported Journal Voucher ({$voucherNo}): Share Capital Contribution"
+                        ]);
+                    }
+                }
+
+                $cols['member_name'] = $resolvedMemberName;
+                $cols['lines'] = $insertedLines;
+                $createdEntries[] = $cols;
+            }
+
+            if (count($createdEntries) === 0) {
+                $this->db->rollBack();
+                throw new \InvalidArgumentException($errors[0] ?? 'No valid balanced journal entries could be imported.');
+            }
+
+            $this->audit->recordAuditTrail(
+                'journal_entries',
+                ['count' => 0],
+                ['imported' => count($createdEntries), 'skipped' => $skipped],
+                $actorName,
+                'Batch imported ' . count($createdEntries) . ' journal voucher(s)',
+                'TRANSACTION'
+            );
+
+            $this->db->commit();
+
+            $msg = 'Successfully imported ' . count($createdEntries) . ' balanced journal voucher(s).';
+            if ($skipped > 0) {
+                $msg .= " ({$skipped} skipped)";
+            }
+
+            return [
+                'count'    => count($createdEntries),
+                'inserted' => count($createdEntries),
+                'skipped'  => $skipped,
+                'errors'   => $errors,
+                'data'     => $createdEntries,
+                'message'  => $msg,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
 }

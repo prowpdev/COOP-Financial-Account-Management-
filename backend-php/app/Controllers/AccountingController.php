@@ -148,6 +148,81 @@ class AccountingController extends BaseController
     }
 
     /**
+     * POST /api/accounting/journals/import-csv
+     * POST /api/accounting/manual-journal/import-csv
+     */
+    public function importJournals(): never
+    {
+        $user = $this->getCurrentUser();
+        $claims = $this->authClaims ?? [];
+
+        if (!$user || (isset($user['active']) && (int)$user['active'] === 0)) {
+            $this->error('Access denied. Valid active staff account required.', 403);
+        }
+
+        $roleId = strtolower((string)($user['role_id'] ?? $claims['role_id'] ?? ''));
+        $roleName = strtolower((string)($user['role_name'] ?? ''));
+        $canImport = !empty($user['is_super_admin'])
+            || str_contains($roleId, 'admin')
+            || str_contains($roleId, 'accountant')
+            || str_contains($roleId, 'bookkeeper')
+            || str_contains($roleName, 'admin')
+            || str_contains($roleName, 'accountant');
+
+        if (!$canImport && !empty($user['role_id'])) {
+            try {
+                $stmt = $this->db->prepare('SELECT permissions FROM user_roles WHERE id = ? LIMIT 1');
+                $stmt->execute([$user['role_id']]);
+                $role = $stmt->fetch(PDO::FETCH_ASSOC);
+                if ($role && !empty($role['permissions'])) {
+                    $perms = is_string($role['permissions']) ? json_decode($role['permissions'], true) : $role['permissions'];
+                    if (is_array($perms) && (
+                        in_array('journal.import', $perms, true)
+                        || in_array('journal.create', $perms, true)
+                        || in_array('all', $perms, true)
+                    )) {
+                        $canImport = true;
+                    }
+                }
+            } catch (\Throwable) {
+                // Keep strict authorization if role lookup fails
+            }
+        }
+
+        if (!$canImport) {
+            $this->error('Access denied. Administrator or Accountant permissions required to import journal entries.', 403);
+        }
+
+        $input = $this->getRequestBody();
+        if (empty($input['entries']) || !is_array($input['entries'])) {
+            $this->error('At least one balanced journal entry is required to import.', 422);
+        }
+
+        if (empty($input['branch_id'])) {
+            $input['branch_id'] = $this->getCurrentUserBranchId();
+        }
+
+        $performedBy = (string)($user['full_name'] ?? $user['username'] ?? $input['performed_by'] ?? 'Accountant');
+
+        try {
+            $result = $this->accounting->importJournals($input, $performedBy);
+            $this->json([
+                'success'  => true,
+                'count'    => $result['count'],
+                'inserted' => $result['inserted'],
+                'skipped'  => $result['skipped'],
+                'errors'   => $result['errors'],
+                'data'     => $result['data'],
+                'message'  => $result['message'],
+            ], 201);
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            $this->error('Failed to import journal entries: ' . $e->getMessage(), 400);
+        }
+    }
+
+    /**
      * PUT /api/accounting/journals/:id
      */
     public function updateJournal(string $id): never

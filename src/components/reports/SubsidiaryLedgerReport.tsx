@@ -115,6 +115,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
     total_savings_withdrawals: 0,
     total_share_capital_balance: 0,
     total_shares_count: 0,
+    total_subsidiary_postings: 0,
     accounts_count: 0,
     entries_count: 0
   });
@@ -270,22 +271,32 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
     {
       key: 'ledger_type',
       header: 'Ledger Type',
-      width: '120px',
+      width: '130px',
       sortable: true,
       filterable: true,
       type: 'badge',
-      render: (v) => {
+      render: (v, row: any) => {
         const isLoan = v === 'loan' || v === 'loans';
         const isSavings = v === 'savings' || v === 'saving';
+        const isGlSub = v === 'gl_subsidiary';
+        const label = isLoan
+          ? 'Loan'
+          : isSavings
+          ? 'Savings'
+          : isGlSub
+          ? `${row?.subsidiary_type || 'GL'} SL`
+          : 'Share Capital';
         return (
           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
             isLoan
               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
               : isSavings
               ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
+              : isGlSub
+              ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
               : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
           }`}>
-            {isLoan ? 'Loan' : isSavings ? 'Savings' : 'Share Capital'}
+            {label}
           </span>
         );
       }
@@ -435,22 +446,32 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
     {
       key: 'ledger_type',
       header: 'Ledger Type',
-      width: '120px',
+      width: '130px',
       sortable: true,
       filterable: true,
       type: 'badge',
-      render: (v) => {
+      render: (v, row: any) => {
         const isLoan = v === 'loan' || v === 'loans';
         const isSavings = v === 'savings' || v === 'saving';
+        const isGlSub = v === 'gl_subsidiary';
+        const label = isLoan
+          ? 'Loan'
+          : isSavings
+          ? 'Savings'
+          : isGlSub
+          ? `${row?.subsidiary_type || 'GL'} SL`
+          : 'Share Capital';
         return (
           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
             isLoan
               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
               : isSavings
               ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
+              : isGlSub
+              ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
               : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
           }`}>
-            {isLoan ? 'Loan' : isSavings ? 'Savings' : 'Share Capital'}
+            {label}
           </span>
         );
       }
@@ -760,6 +781,18 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
             >
               <Landmark className="w-3.5 h-3.5" />
               <span>Share Capital (CBU)</span>
+            </button>
+
+            <button
+              onClick={() => setLedgerType('gl_subsidiary')}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                ledgerType === 'gl_subsidiary'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>GL &amp; Cash Subsidiaries</span>
             </button>
           </div>
 
@@ -1124,6 +1157,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
             const isLoan = account.ledger_type === 'loan' || account.ledger_type === 'loans';
             const isSavings = account.ledger_type === 'savings' || account.ledger_type === 'saving';
             const isCbu = account.ledger_type === 'share_capital' || account.ledger_type === 'cbu';
+            const isGlSub = account.ledger_type === 'gl_subsidiary';
 
             return (
               <div
@@ -1141,9 +1175,11 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                         ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
                         : isSavings
                         ? 'bg-teal-500/10 border-teal-500/30 text-teal-400'
+                        : isGlSub
+                        ? 'bg-blue-500/10 border-blue-500/30 text-blue-400'
                         : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-400'
                     }`}>
-                      {isLoan ? <CreditCard className="w-5 h-5" /> : isSavings ? <PiggyBank className="w-5 h-5" /> : <Landmark className="w-5 h-5" />}
+                      {isLoan ? <CreditCard className="w-5 h-5" /> : isSavings ? <PiggyBank className="w-5 h-5" /> : isGlSub ? <FileText className="w-5 h-5" /> : <Landmark className="w-5 h-5" />}
                     </div>
 
                     <div>
@@ -1258,6 +1294,27 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                             <span className="font-bold text-emerald-400">{account.status}</span>
                           </div>
                         </>
+                      ) : isGlSub ? (
+                        <>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase font-semibold block">Subsidiary Class</span>
+                            <span className="font-bold text-blue-400">{(account as any).subsidiary_type || 'GL Subsidiary'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase font-semibold block">GL Account Code</span>
+                            <span className="font-mono font-bold text-slate-200">{(account as any).product_code || (account as any).account_code || '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase font-semibold block">Total Debits / Credits</span>
+                            <span className="font-mono font-bold text-slate-200">
+                              {formatCurrency(account.entries.reduce((s, e) => s + (e.debit || 0), 0))} / {formatCurrency(account.entries.reduce((s, e) => s + (e.credit || 0), 0))}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase font-semibold block">Running Subsidiary Balance</span>
+                            <span className="font-mono font-bold text-emerald-400">{formatCurrency(account.current_balance)}</span>
+                          </div>
+                        </>
                       ) : (
                         <>
                           <div>
@@ -1329,7 +1386,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                                 {isLoan && (
                                   <>
                                     <td className="py-2 px-3 text-right text-emerald-400 font-bold whitespace-nowrap">
-                                      {entry.principal_paid && entry.principal > 0 ? entry.principal.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
+                                      {entry.principal_paid && entry.principal_paid > 0 ? entry.principal_paid.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
                                     </td>
                                     <td className="py-2 px-3 text-right text-amber-400 font-bold whitespace-nowrap">
                                       {entry.interest_paid && entry.interest_paid > 0 ? entry.interest_paid.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
@@ -1419,9 +1476,11 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                           ? 'bg-amber-500/10 text-amber-400'
                           : e.ledger_type === 'savings'
                           ? 'bg-teal-500/10 text-teal-400'
+                          : e.ledger_type === 'gl_subsidiary'
+                          ? 'bg-blue-500/10 text-blue-400'
                           : 'bg-indigo-500/10 text-indigo-400'
                       }`}>
-                        {e.ledger_type}
+                        {e.ledger_type === 'gl_subsidiary' ? `${(e as any).subsidiary_type || 'GL'} SL` : e.ledger_type}
                       </span>
                     </td>
                     <td className="py-2 px-3 text-emerald-400 font-bold whitespace-nowrap">{e.account_number}</td>

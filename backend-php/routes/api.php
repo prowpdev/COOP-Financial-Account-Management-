@@ -246,7 +246,9 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
 
     $router->get('/api/accounting/journals', [AccountingController::class, 'journals']);
     $router->post('/api/accounting/journals', [AccountingController::class, 'storeJournal']);
+    $router->post('/api/accounting/journals/import-csv', [AccountingController::class, 'importJournals']);
     $router->post('/api/accounting/manual-journal', [AccountingController::class, 'manualJournal']);
+    $router->post('/api/accounting/manual-journal/import-csv', [AccountingController::class, 'importJournals']);
     $router->get('/api/accounting/journals/:id', [AccountingController::class, 'showJournal']);
     $router->put('/api/accounting/journals/:id', [AccountingController::class, 'updateJournal']);
     $router->put('/api/accounting/manual-journal/:id', [AccountingController::class, 'updateJournal']);

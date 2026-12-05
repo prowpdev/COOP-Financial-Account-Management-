@@ -79,6 +79,7 @@ interface PrintableSubsidiaryLedgerModalProps {
     total_savings_withdrawals: number;
     total_share_capital_balance: number;
     total_shares_count: number;
+    total_subsidiary_postings?: number;
     accounts_count: number;
     entries_count: number;
   };
@@ -119,11 +120,13 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
     if (selectedAccount) {
       if (selectedAccount.ledger_type === 'loan') return 'LOAN SUBSIDIARY LEDGER STATEMENT';
       if (selectedAccount.ledger_type === 'savings') return 'SAVINGS DEPOSIT SUBSIDIARY LEDGER';
+      if (selectedAccount.ledger_type === 'gl_subsidiary') return 'GENERAL & SUBSIDIARY LEDGER STATEMENT';
       return 'SHARE CAPITAL (CBU) SUBSIDIARY LEDGER';
     }
     if (ledgerTypeFilter === 'loans' || ledgerTypeFilter === 'loan') return 'LOANS SUBSIDIARY LEDGER AUDIT REPORT';
     if (ledgerTypeFilter === 'savings') return 'SAVINGS DEPOSITS SUBSIDIARY LEDGER REPORT';
     if (ledgerTypeFilter === 'share_capital' || ledgerTypeFilter === 'cbu') return 'SHARE CAPITAL (CBU) SUBSIDIARY LEDGER REPORT';
+    if (ledgerTypeFilter === 'gl_subsidiary') return 'GENERAL & CASH SUBSIDIARY LEDGERS REPORT';
     return 'CONSOLIDATED SUBSIDIARY LEDGERS AUDIT STATEMENT';
   };
 
@@ -269,6 +272,15 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
                       </p>
                       <p className="text-slate-400 print:text-slate-600 text-[11px]">
                         Target: {formatCurrency(selectedAccount.subscribed_amount)}
+                      </p>
+                    </>
+                  ) : selectedAccount.ledger_type === 'gl_subsidiary' ? (
+                    <>
+                      <p className="font-medium text-slate-200 print:text-black">
+                        Class: {(selectedAccount as any).subsidiary_type || 'GL Subsidiary'}
+                      </p>
+                      <p className="text-slate-400 print:text-slate-600 text-[11px]">
+                        GL Control: {selectedAccount.product_code || '-'} · {selectedAccount.entries_count} postings
                       </p>
                     </>
                   ) : (

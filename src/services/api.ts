@@ -983,6 +983,19 @@ getLoanApplications: async (params?: {
       method: 'PUT',
       body: JSON.stringify(params)
     }),
+  importJournalsCsv: (params: { entries: any[]; branch_id?: string; performed_by?: string }) =>
+    fetchApi<{
+      success: boolean;
+      message: string;
+      count: number;
+      inserted: number;
+      skipped: number;
+      errors?: Array<{ voucher_number?: string; error: string }>;
+      data: any[];
+    }>('/accounting/journals/import-csv', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    }),
   getGLReconciliation: (branch_id?: string) =>
     fetchApi<{
       success: boolean;
@@ -1014,17 +1027,29 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; data: any }>(`/reports/financial-statements${branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : ''}`),
   getFinancialReport: async (type: string, branch_id?: string) => {
     const q = branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : '';
+    const normalizeAcc = (a: any) => ({
+      ...a,
+      code: String(a.code ?? a.account_code ?? ''),
+      account_code: String(a.account_code ?? a.code ?? ''),
+      type: String(a.type ?? a.category ?? ''),
+      debit: Number((Number(a.debit ?? 0)).toFixed(2)),
+      credit: Number((Number(a.credit ?? 0)).toFixed(2)),
+      balance: Number((Number(a.balance ?? a.amount ?? a.net_balance ?? 0)).toFixed(2)),
+    });
+
     if (type === 'trial_balance') {
       const res = await fetchApi<{ success: boolean; data: any }>(`/reports/trial-balance${q}`);
+      const rawAccounts = res.data?.balances || res.data?.accounts || [];
       return {
         success: true,
         data: {
-          accounts: res.data?.balances || [],
-          total_debit: res.data?.total_debit || 0,
-          total_credit: res.data?.total_credit || 0,
-          variance: res.data?.variance ?? (res.data?.total_debit - res.data?.total_credit) ?? 0,
-          difference: res.data?.difference ?? (res.data?.total_debit - res.data?.total_credit) ?? 0,
-          is_balanced: res.data?.is_balanced ?? (Math.abs((res.data?.total_debit || 0) - (res.data?.total_credit || 0)) < 0.01)
+          accounts: rawAccounts.map(normalizeAcc),
+          total_debit: Number(res.data?.total_debit || 0),
+          total_credit: Number(res.data?.total_credit || 0),
+          variance: Number(res.data?.variance ?? ((res.data?.total_debit || 0) - (res.data?.total_credit || 0))),
+          difference: Number(res.data?.difference ?? ((res.data?.total_debit || 0) - (res.data?.total_credit || 0))),
+          is_balanced: res.data?.is_balanced ?? (Math.abs((res.data?.total_debit || 0) - (res.data?.total_credit || 0)) < 0.01),
+          has_posted_entries: res.data?.has_posted_entries
         }
       };
     }
@@ -1033,38 +1058,47 @@ getLoanApplications: async (params?: {
     const ops = res.data?.statement_of_operations;
 
     if (type === 'balance_sheet') {
-      const assets = pos?.assets || pos?.categories?.filter((c: any) => c.category.includes('Asset')).flatMap((c: any) => c.accounts) || [];
-      const liab = pos?.liabilities || pos?.categories?.filter((c: any) => c.category.includes('Liabilit')).flatMap((c: any) => c.accounts) || [];
-      const eq = pos?.equity || pos?.categories?.filter((c: any) => c.category.includes('Equity') || c.category.includes('Surplus') || c.category.includes('Capital')).flatMap((c: any) => c.accounts) || [];
+      const rawAssets = pos?.assets || pos?.categories?.filter((c: any) => /asset/i.test(String(c.category || ''))).flatMap((c: any) => c.accounts || []) || res.data?.assets || [];
+      const rawLiab = pos?.liabilities || pos?.categories?.filter((c: any) => /liabil/i.test(String(c.category || ''))).flatMap((c: any) => c.accounts || []) || res.data?.liabilities || [];
+      const rawEq = pos?.equity || pos?.categories?.filter((c: any) => /equit|surplus|capital|reserve/i.test(String(c.category || ''))).flatMap((c: any) => c.accounts || []) || res.data?.equity || [];
+      const assets = rawAssets.map(normalizeAcc);
+      const liab = rawLiab.map(normalizeAcc);
+      const eq = rawEq.map(normalizeAcc);
+      const totalAssets = Number(pos?.total_assets ?? res.data?.total_assets ?? 0);
+      const totalLiab = Number(pos?.total_liabilities ?? res.data?.total_liabilities ?? 0);
+      const totalEq = Number(pos?.total_equity ?? res.data?.total_equity ?? 0);
+      const totalLiabEq = Number(pos?.total_liabilities_and_equity ?? (totalLiab + totalEq));
       return {
         success: true,
         data: {
           categories: pos?.categories || [],
           assets,
-          total_assets: pos?.total_assets || 0,
-          total_current_assets: pos?.total_current_assets || 0,
-          total_loans_receivables: pos?.total_loans_receivables || 0,
-          total_ppe: pos?.total_ppe || 0,
+          total_assets: totalAssets,
+          total_current_assets: Number(pos?.total_current_assets ?? 0),
+          total_loans_receivables: Number(pos?.total_loans_receivables ?? 0),
+          total_ppe: Number(pos?.total_ppe ?? 0),
           liabilities: liab,
-          total_liabilities: pos?.total_liabilities || 0,
-          total_deposit_liabilities: pos?.total_deposit_liabilities || 0,
-          total_current_liabilities: pos?.total_current_liabilities || 0,
+          total_liabilities: totalLiab,
+          total_deposit_liabilities: Number(pos?.total_deposit_liabilities ?? 0),
+          total_current_liabilities: Number(pos?.total_current_liabilities ?? 0),
           equity: eq,
-          total_share_capital: pos?.total_share_capital || 0,
-          total_reserves: pos?.total_reserves || 0,
-          net_surplus: pos?.net_surplus || 0,
-          total_equity: pos?.total_equity || 0,
-          total_liabilities_and_equity: pos?.total_liabilities_and_equity || 0,
-          is_balanced: pos?.is_balanced ?? (Math.abs((pos?.total_assets || 0) - (pos?.total_liabilities_and_equity || 0)) < 0.01)
+          total_share_capital: Number(pos?.total_share_capital ?? 0),
+          total_reserves: Number(pos?.total_reserves ?? 0),
+          net_surplus: Number(pos?.net_surplus ?? ops?.net_surplus ?? 0),
+          total_equity: totalEq,
+          total_liabilities_and_equity: totalLiabEq,
+          is_balanced: pos?.is_balanced ?? (Math.abs(totalAssets - totalLiabEq) < 0.01)
         }
       };
     }
     if (type === 'income_statement') {
-      const rev = ops?.revenue || ops?.categories?.find((c: any) => c.category === 'Operating Revenue' || c.category === 'Income')?.accounts || [];
-      const exp = ops?.expenses || ops?.categories?.find((c: any) => c.category === 'Operating Expenses' || c.category === 'Expenses')?.accounts || [];
-      const totalRev = ops?.total_revenue ?? ops?.total_income ?? 0;
-      const totalExp = ops?.total_expenses ?? ops?.total_expense ?? 0;
-      const surplus = ops?.net_surplus ?? Number((totalRev - totalExp).toFixed(2));
+      const rawRev = ops?.revenue || ops?.revenues || ops?.categories?.filter((c: any) => /revenue|income/i.test(String(c.category || ''))).flatMap((c: any) => c.accounts || []) || res.data?.revenues || [];
+      const rawExp = ops?.expenses || ops?.categories?.filter((c: any) => /expense|cost/i.test(String(c.category || ''))).flatMap((c: any) => c.accounts || []) || res.data?.expenses || [];
+      const rev = rawRev.map(normalizeAcc);
+      const exp = rawExp.map(normalizeAcc);
+      const totalRev = Number(ops?.total_revenue ?? ops?.total_income ?? res.data?.total_revenue ?? 0);
+      const totalExp = Number(ops?.total_expenses ?? ops?.total_expense ?? res.data?.total_expenses ?? 0);
+      const surplus = Number(ops?.net_surplus ?? res.data?.net_surplus ?? Number((totalRev - totalExp).toFixed(2)));
       return {
         success: true,
         data: {
@@ -1080,7 +1114,7 @@ getLoanApplications: async (params?: {
       };
     }
     if (type === 'cda_statutory') {
-      const net = ops?.net_surplus || 0;
+      const net = Number(ops?.net_surplus ?? res.data?.net_surplus ?? 0);
       return {
         success: true,
         data: {
@@ -1562,6 +1596,7 @@ deleteMemberType : async (id) =>{
           total_savings_withdrawals: number;
           total_share_capital_balance: number;
           total_shares_count: number;
+          total_subsidiary_postings?: number;
           accounts_count: number;
           entries_count: number;
         };

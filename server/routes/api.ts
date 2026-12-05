@@ -6561,24 +6561,386 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
   });
 });
 
+// Bulk Import Balanced Journal Entries (CSV / Structured Vouchers)
+router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/import-csv'], (req: Request, res: Response) => {
+  const authHeader = String(req.headers['authorization'] || '');
+  if (!authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length === 0) {
+    return res.status(401).json({ success: false, error: 'Authentication required to import journal entries.' });
+  }
+
+  const reqUserId = String(req.headers['x-user-id'] || req.body.user_id || '').trim();
+  const users = db.getTable('users') || [];
+  const roles = db.getTable('user_roles') || [];
+  const actingUser = reqUserId ? users.find((u: any) => u.id === reqUserId) : null;
+
+  if (!actingUser || actingUser.active === false) {
+    return res.status(403).json({ success: false, error: 'Access denied. Valid active staff account required.' });
+  }
+
+  const actingRole = roles.find((r: any) => r.id === actingUser.role_id);
+  const roleIdLower = String(actingUser.role_id || '').toLowerCase();
+  const roleNameLower = String(actingRole?.name || '').toLowerCase();
+  const permissions: string[] = Array.isArray(actingRole?.permissions) ? actingRole.permissions : [];
+  const canImport =
+    Boolean(actingUser.is_super_admin) ||
+    roleIdLower.includes('admin') ||
+    roleIdLower.includes('accountant') ||
+    roleIdLower.includes('bookkeeper') ||
+    roleNameLower.includes('admin') ||
+    roleNameLower.includes('accountant') ||
+    permissions.includes('journal.import') ||
+    permissions.includes('journal.create') ||
+    permissions.includes('all');
+
+  if (!canImport) {
+    return res.status(403).json({
+      success: false,
+      error: 'Access denied. Administrator or Accountant permissions required to import journal entries.'
+    });
+  }
+
+  const { entries: rawEntries, branch_id: defaultBranchId, performed_by } = req.body;
+  if (!Array.isArray(rawEntries) || rawEntries.length === 0) {
+    return res.status(422).json({ success: false, error: 'At least one balanced journal entry is required to import.' });
+  }
+
+  const accounts = db.getTable('chart_of_accounts') || [];
+  const periods = db.getTable('accounting_periods') || [];
+  const branches = db.getTable('branches') || [];
+  const members = db.getTable('members') || [];
+  const existingJournals = db.getTable('journal_entries') || [];
+
+  const accountByKey = new Map<string, any>();
+  accounts.forEach((a: any) => {
+    if (a.id) accountByKey.set(String(a.id).toLowerCase(), a);
+    if (a.code) accountByKey.set(String(a.code).toLowerCase(), a);
+    if (a.account_code) accountByKey.set(String(a.account_code).toLowerCase(), a);
+    if (a.name) accountByKey.set(String(a.name).trim().toLowerCase(), a);
+  });
+
+  const existingVoucherSet = new Set(
+    existingJournals.map((j: any) => String(j.voucher_number || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  const isCbuShareCapitalAccount = (acc: any): boolean => {
+    if (!acc) return false;
+    const codeStr = String(acc.code || acc.account_code || '');
+    const nameStr = String(acc.name || '').toLowerCase();
+    const groupStr = String(acc.report_group || '').toLowerCase();
+    if (codeStr.startsWith('311') || codeStr.startsWith('312') || codeStr === '3010' || codeStr === '3100') return true;
+    if (nameStr.includes('paid-up') || nameStr.includes('paid up') || nameStr.includes('cbu')) return true;
+    if (nameStr.includes('share capital') && !nameStr.includes('unpaid') && !nameStr.includes('unissued')) return true;
+    return groupStr.includes('paid-up') || groupStr.includes('share capital');
+  };
+
+  const createdEntries: any[] = [];
+  const errors: string[] = [];
+  let skipped = 0;
+  const actorName = String(actingUser.full_name || performed_by || actingUser.username || 'Accountant');
+
+  for (let idx = 0; idx < rawEntries.length; idx++) {
+    const item = rawEntries[idx];
+    const label = item?.voucher_number ? `Voucher ${item.voucher_number}` : `Entry #${idx + 1}`;
+
+    const postingDate = String(item?.posting_date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(postingDate)) {
+      errors.push(`${label}: Valid posting date (YYYY-MM-DD) is required.`);
+      skipped++;
+      continue;
+    }
+
+    const targetPeriod = periods.find((p: any) => postingDate >= p.start_date && postingDate <= p.end_date);
+    if (targetPeriod && targetPeriod.status === 'Closed') {
+      errors.push(`${label}: Accounting period "${targetPeriod.name}" is CLOSED.`);
+      skipped++;
+      continue;
+    }
+
+    const desc = String(item?.description || '').trim();
+    if (!desc) {
+      errors.push(`${label}: Transaction particulars / description is required.`);
+      skipped++;
+      continue;
+    }
+
+    const rawLines = Array.isArray(item?.lines) ? item.lines : [];
+    if (rawLines.length < 2) {
+      errors.push(`${label}: At least 2 journal lines are required.`);
+      skipped++;
+      continue;
+    }
+
+    let lineError: string | null = null;
+    const normalizedLines: Array<{
+      account: any;
+      debit: number;
+      credit: number;
+      subsidiary_type: string | null;
+      subsidiary_id: string | null;
+    }> = [];
+
+    for (let li = 0; li < rawLines.length; li++) {
+      const l = rawLines[li];
+      const accLookup = String(l?.account_id || l?.account_code || '').trim().toLowerCase();
+      const matchedAcc = accountByKey.get(accLookup);
+      if (!matchedAcc) {
+        lineError = `${label} (line ${li + 1}): GL account "${l?.account_code || l?.account_id || 'empty'}" was not found.`;
+        break;
+      }
+
+      const debit = Number((Number(l?.debit) || 0).toFixed(2));
+      const credit = Number((Number(l?.credit) || 0).toFixed(2));
+      if (debit < 0 || credit < 0) {
+        lineError = `${label} (line ${li + 1}): Amounts cannot be negative.`;
+        break;
+      }
+      if (debit === 0 && credit === 0) {
+        lineError = `${label} (line ${li + 1}): Each line must have a positive debit or credit amount.`;
+        break;
+      }
+
+      let subType = l?.subsidiary_type ? String(l.subsidiary_type).trim() : null;
+      let subId = l?.subsidiary_id ? String(l.subsidiary_id).trim() : null;
+      if (subId && (!subType || subType.toLowerCase() === 'member')) {
+        const memMatch = members.find(
+          (m: any) =>
+            m.id === subId ||
+            String(m.member_no || '').toLowerCase() === subId!.toLowerCase()
+        );
+        if (memMatch) {
+          subType = 'Member';
+          subId = memMatch.id;
+        }
+      }
+
+      normalizedLines.push({
+        account: matchedAcc,
+        debit,
+        credit,
+        subsidiary_type: subType,
+        subsidiary_id: subId
+      });
+    }
+
+    if (lineError) {
+      errors.push(lineError);
+      skipped++;
+      continue;
+    }
+
+    const totalDebit = Number(normalizedLines.reduce((s, l) => s + l.debit, 0).toFixed(2));
+    const totalCredit = Number(normalizedLines.reduce((s, l) => s + l.credit, 0).toFixed(2));
+    if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01) {
+      errors.push(`${label}: Out of balance (Debit ₱${totalDebit.toFixed(2)} vs Credit ₱${totalCredit.toFixed(2)}).`);
+      skipped++;
+      continue;
+    }
+
+    const reqBranchRaw = String(item?.branch_id || defaultBranchId || '').trim();
+    const branch =
+      branches.find(
+        (b: any) =>
+          b.id === reqBranchRaw ||
+          String(b.code || '').toLowerCase() === reqBranchRaw.toLowerCase() ||
+          String(b.name || '').toLowerCase() === reqBranchRaw.toLowerCase()
+      ) || branches[0];
+
+    const vTypeRaw = String(item?.voucher_type || '').trim().toUpperCase();
+    const voucherPrefix =
+      vTypeRaw === 'CD' || vTypeRaw === 'CDJ' || vTypeRaw === 'CDV'
+        ? 'CD'
+        : vTypeRaw === 'OR' || vTypeRaw === 'CRJ'
+        ? 'OR'
+        : 'JV';
+
+    let voucherNo = String(item?.voucher_number || '').trim();
+    if (!voucherNo || existingVoucherSet.has(voucherNo.toUpperCase())) {
+      if (voucherNo && existingVoucherSet.has(voucherNo.toUpperCase())) {
+        errors.push(`${label}: Voucher number "${voucherNo}" already exists (skipped duplicate).`);
+        skipped++;
+        continue;
+      }
+      voucherNo = NumberingService.getNextNumber(voucherPrefix, branch?.code || 'MAIN');
+    }
+    existingVoucherSet.add(voucherNo.toUpperCase());
+
+    let resolvedMemberId: string | null = item?.member_id ? String(item.member_id).trim() : null;
+    let resolvedMemberName: string | null = null;
+    if (!resolvedMemberId) {
+      const mLine = normalizedLines.find(l => l.subsidiary_type === 'Member' && l.subsidiary_id);
+      if (mLine) resolvedMemberId = mLine.subsidiary_id;
+    }
+    if (resolvedMemberId) {
+      const mem = members.find(
+        (m: any) =>
+          m.id === resolvedMemberId ||
+          String(m.member_no || '').toLowerCase() === resolvedMemberId!.toLowerCase()
+      );
+      if (mem) {
+        resolvedMemberId = mem.id;
+        resolvedMemberName = `${mem.first_name} ${mem.last_name}`;
+      }
+    }
+
+    const defaultRefType =
+      voucherPrefix === 'OR' ? 'CASH_RECEIPT' : voucherPrefix === 'CD' ? 'CASH_DISBURSEMENT' : 'JOURNAL_IMPORT';
+    const refId = String(item?.reference_id || '').trim() || voucherNo;
+    const jvId = `jv_imp_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+    const nowIso = new Date().toISOString();
+
+    const entryRecord = {
+      id: jvId,
+      voucher_number: voucherNo,
+      voucher_type: voucherPrefix,
+      branch_id: branch?.id || 'branch_tar',
+      posting_date: postingDate,
+      reference_type: item?.reference_type || defaultRefType,
+      reference_id: refId,
+      member_id: resolvedMemberId,
+      member_name: resolvedMemberName,
+      description: desc,
+      total_debit: totalDebit,
+      total_credit: totalCredit,
+      period_id: targetPeriod?.id || 'period_current',
+      status: 'Posted',
+      created_by: actorName,
+      posted_at: nowIso
+    };
+
+    db.insert('journal_entries', entryRecord);
+
+    const insertedLines: any[] = [];
+    for (let li = 0; li < normalizedLines.length; li++) {
+      const nl = normalizedLines[li];
+      const subType = nl.subsidiary_type || (resolvedMemberId ? 'Member' : null);
+      const subId = nl.subsidiary_id || (resolvedMemberId ? resolvedMemberId : null);
+      const jlRecord = {
+        id: `jl_imp_${Date.now()}_${idx}_${li}_${Math.random().toString(36).substring(2, 6)}`,
+        journal_entry_id: jvId,
+        account_id: nl.account.id,
+        debit: nl.debit,
+        credit: nl.credit,
+        subsidiary_type: subType,
+        subsidiary_id: subId,
+        branch_id: branch?.id || 'branch_tar'
+      };
+      db.insert('journal_lines', jlRecord);
+      insertedLines.push({
+        ...jlRecord,
+        account_code: nl.account.code || nl.account.account_code || '',
+        account_name: nl.account.name || 'Account'
+      });
+    }
+
+    // Sync Share Capital (CBU) sub-ledger if member credited 3110/3120
+    const memberShareCredits = new Map<string, number>();
+    for (const nl of normalizedLines) {
+      if (nl.credit > 0 && isCbuShareCapitalAccount(nl.account)) {
+        const targetMemId =
+          nl.subsidiary_type === 'Member' && nl.subsidiary_id ? nl.subsidiary_id : resolvedMemberId;
+        if (targetMemId) {
+          memberShareCredits.set(targetMemId, (memberShareCredits.get(targetMemId) || 0) + nl.credit);
+        }
+      }
+    }
+
+    if (memberShareCredits.size > 0) {
+      const shareAccounts = db.getTable('share_capital_accounts') || [];
+      for (const [targetMemId, shareCredit] of memberShareCredits.entries()) {
+        if (shareCredit <= 0) continue;
+        const mem = members.find((m: any) => m.id === targetMemId);
+        const memName = mem ? `${mem.first_name} ${mem.last_name}` : resolvedMemberName || 'Member';
+        let shareAcc = shareAccounts.find(
+          (s: any) => s.member_id === targetMemId || s.id === `sca_${targetMemId}` || s.id === `cbu_${targetMemId}`
+        );
+        const parVal = shareAcc?.par_value || 100;
+        const addedShares = Math.floor(shareCredit / parVal) || 1;
+        if (shareAcc) {
+          shareAcc.paid_up_amount = Number(((Number(shareAcc.paid_up_amount) || 0) + shareCredit).toFixed(2));
+          shareAcc.paid_up_shares = (Number(shareAcc.paid_up_shares) || 0) + addedShares;
+          shareAcc.paid_shares = shareAcc.paid_up_shares;
+          db.update('share_capital_accounts', (a: any) => a.id === shareAcc.id, () => shareAcc);
+          db.insert('share_capital_transactions', {
+            id: `sct_imp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+            share_capital_account_id: shareAcc.id,
+            share_account_id: shareAcc.id,
+            member_id: targetMemId,
+            branch_id: branch?.id || 'branch_tar',
+            type: 'PAYMENT',
+            transaction_type: 'PAYMENT',
+            amount: shareCredit,
+            shares: addedShares,
+            balance_after: shareAcc.paid_up_amount,
+            receipt_no: voucherNo,
+            reference_no: voucherNo,
+            transaction_date: postingDate,
+            created_at: nowIso,
+            performed_by: actorName,
+            notes: `Imported Journal Voucher (${voucherNo}): Share Capital Contribution`
+          });
+        }
+      }
+    }
+
+    createdEntries.push({ ...entryRecord, lines: insertedLines });
+  }
+
+  if (createdEntries.length === 0) {
+    return res.status(422).json({
+      success: false,
+      error: errors[0] || 'No valid balanced journal entries could be imported.',
+      errors,
+      inserted: 0,
+      skipped
+    });
+  }
+
+  db.recordAudit(
+    'Journal Entries Batch Imported',
+    { count: 0 },
+    {
+      imported_count: createdEntries.length,
+      skipped_count: skipped,
+      vouchers: createdEntries.map(e => e.voucher_number)
+    },
+    actorName,
+    `Imported ${createdEntries.length} balanced journal voucher(s) via CSV batch upload`,
+    defaultBranchId && defaultBranchId !== 'all' ? defaultBranchId : createdEntries[0].branch_id,
+    actingUser.id
+  );
+
+  return res.json({
+    success: true,
+    inserted: createdEntries.length,
+    skipped,
+    errors,
+    message: `Successfully imported ${createdEntries.length} journal voucher(s)${skipped > 0 ? ` (${skipped} skipped)` : ''}.`,
+    data: createdEntries
+  });
+});
+
 // ==========================================
 // 19. DYNAMIC FINANCIAL REPORTS (Req 22, 23, Test 13)
 // ==========================================
 
 // Trial Balance generated dynamically from General Ledger journal lines
 router.get('/reports/trial-balance', (req: Request, res: Response) => {
-  const { branch_id } = req.query;
-  const accounts = db.getTable('chart_of_accounts');
-  let journalLines = db.getTable('journal_lines');
-
-  if (branch_id && branch_id !== 'all') {
-    const journalEntries = db.getTable('journal_entries').filter(j => j.branch_id === branch_id);
-    const jEntryIds = new Set(journalEntries.map(j => j.id));
-    journalLines = journalLines.filter(l => jEntryIds.has(l.journal_entry_id));
+  const { branch_id, as_of_date } = req.query;
+  const accounts = db.getTable('chart_of_accounts') || [];
+  let journalEntries = (db.getTable('journal_entries') || []).filter(
+    (j: any) => String(j.status || 'Posted').toLowerCase() !== 'reversed'
+  );
+  if (as_of_date && typeof as_of_date === 'string') {
+    journalEntries = journalEntries.filter((j: any) => (j.posting_date || '') <= as_of_date);
   }
+  if (branch_id && branch_id !== 'all') {
+    journalEntries = journalEntries.filter((j: any) => j.branch_id === branch_id);
+  }
+  const activeEntryIds = new Set(journalEntries.map((j: any) => j.id));
+  const journalLines = (db.getTable('journal_lines') || []).filter((l: any) => activeEntryIds.has(l.journal_entry_id));
 
   const accountMap = new Map<string, any>();
-  accounts.forEach(a => {
+  accounts.forEach((a: any) => {
     accountMap.set(a.id, a);
     if (a.code) accountMap.set(String(a.code), a);
     if (a.account_code) accountMap.set(String(a.account_code), a);
@@ -6586,9 +6948,11 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
 
   // Collect all unique accounts present in chart_of_accounts OR referenced in journal lines
   const allAccountIds = new Set<string>();
-  accounts.forEach(a => allAccountIds.add(a.id));
-  journalLines.forEach(l => {
-    if (l.account_id) allAccountIds.add(l.account_id);
+  accounts.forEach((a: any) => allAccountIds.add(a.id));
+  journalLines.forEach((l: any) => {
+    if (!l.account_id) return;
+    const mapped = accountMap.get(String(l.account_id)) || accountMap.get(String(l.account_id).replace(/^acc_/, ''));
+    allAccountIds.add(mapped ? mapped.id : String(l.account_id));
   });
 
   const balances: any[] = [];
@@ -6602,16 +6966,19 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
       normal_balance: 'Debit'
     };
 
-    const lines = journalLines.filter(l => l.account_id === accId || l.account_id === acc.id || (acc.code && l.account_id === acc.code));
-    const totalDebit = lines.reduce((sum, l) => sum + (Number(l.debit) || 0), 0);
-    const totalCredit = lines.reduce((sum, l) => sum + (Number(l.credit) || 0), 0);
+    const rawCode = String(acc.code || acc.account_code || accId.replace(/^acc_/, ''));
+    const lines = journalLines.filter(
+      (l: any) => l.account_id === accId || l.account_id === acc.id || (rawCode && (l.account_id === rawCode || l.account_id === `acc_${rawCode}`))
+    );
+    const totalDebit = lines.reduce((sum: number, l: any) => sum + (Number(l.debit) || 0), 0);
+    const totalCredit = lines.reduce((sum: number, l: any) => sum + (Number(l.credit) || 0), 0);
 
     if (totalDebit === 0 && totalCredit === 0) continue;
 
     let netDebit = 0;
     let netCredit = 0;
 
-    if (acc.normal_balance === 'Debit') {
+    if ((acc.normal_balance || 'Debit') === 'Debit') {
       const net = totalDebit - totalCredit;
       if (net >= 0) netDebit = net;
       else netCredit = Math.abs(net);
@@ -6623,7 +6990,7 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
 
     balances.push({
       id: acc.id,
-      code: acc.code || acc.account_code || '',
+      code: rawCode,
       name: acc.name,
       type: acc.type || acc.category || 'Asset',
       category: acc.category || acc.type || 'Asset',
@@ -6661,75 +7028,123 @@ router.get('/reports/trial-balance', (req: Request, res: Response) => {
 router.get('/reports/financial-statements', (req: Request, res: Response) => {
   const { branch_id, as_of_date } = req.query;
   const accounts = db.getTable('chart_of_accounts') || [];
-  let journalLines = db.getTable('journal_lines') || [];
-  let journalEntries = db.getTable('journal_entries') || [];
+  let journalEntries = (db.getTable('journal_entries') || []).filter(
+    (j: any) => String(j.status || 'Posted').toLowerCase() !== 'reversed'
+  );
 
   if (as_of_date && typeof as_of_date === 'string') {
-    journalEntries = journalEntries.filter(j => j.posting_date <= as_of_date);
-    const jEntryIds = new Set(journalEntries.map(j => j.id));
-    journalLines = journalLines.filter(l => jEntryIds.has(l.journal_entry_id));
+    journalEntries = journalEntries.filter((j: any) => (j.posting_date || '') <= as_of_date);
   }
 
   if (branch_id && branch_id !== 'all') {
-    journalEntries = journalEntries.filter(j => j.branch_id === branch_id);
-    const jEntryIds = new Set(journalEntries.map(j => j.id));
-    journalLines = journalLines.filter(l => jEntryIds.has(l.journal_entry_id));
+    journalEntries = journalEntries.filter((j: any) => j.branch_id === branch_id);
   }
 
+  const activeEntryIds = new Set(journalEntries.map((j: any) => j.id));
+  const journalLines = (db.getTable('journal_lines') || []).filter((l: any) => activeEntryIds.has(l.journal_entry_id));
+
+  // Merge chart_of_accounts with any posted GL account references so no posting is dropped
+  const combinedAccounts = [...accounts];
+  const knownIds = new Set<string>();
+  accounts.forEach((a: any) => {
+    knownIds.add(String(a.id));
+    if (a.code) knownIds.add(String(a.code));
+    if (a.account_code) knownIds.add(String(a.account_code));
+  });
+  journalLines.forEach((l: any) => {
+    const rawId = String(l.account_id || '');
+    const stripped = rawId.replace(/^acc_/, '');
+    if (rawId && !knownIds.has(rawId) && !knownIds.has(stripped)) {
+      knownIds.add(rawId);
+      const firstDigit = stripped.charAt(0);
+      const inferredCat =
+        firstDigit === '1' ? 'Asset' :
+        firstDigit === '2' ? 'Liability' :
+        firstDigit === '3' ? 'Equity' :
+        firstDigit === '4' ? 'Revenue' : 'Expense';
+      combinedAccounts.push({
+        id: rawId,
+        code: stripped,
+        account_code: stripped,
+        name: `Account ${stripped}`,
+        category: inferredCat,
+        type: inferredCat,
+        normal_balance: inferredCat === 'Asset' || inferredCat === 'Expense' ? 'Debit' : 'Credit'
+      });
+    }
+  });
+
+  const normalizeCategory = (catRaw: string, typeRaw: string, code: string): 'Asset' | 'Liability' | 'Equity' | 'Revenue' | 'Expense' => {
+    const s = `${catRaw} ${typeRaw}`.toLowerCase();
+    if (s.includes('asset')) return 'Asset';
+    if (s.includes('liabil')) return 'Liability';
+    if (s.includes('equit') || s.includes('capital') || s.includes('reserve')) return 'Equity';
+    if (s.includes('revenue') || s.includes('income')) return 'Revenue';
+    if (s.includes('expense') || s.includes('cost')) return 'Expense';
+    const d = code.charAt(0);
+    if (d === '1') return 'Asset';
+    if (d === '2') return 'Liability';
+    if (d === '3') return 'Equity';
+    if (d === '4') return 'Revenue';
+    return 'Expense';
+  };
+
   // Compute balance for every account in Chart of Accounts
-  const accountBalances = accounts.map(acc => {
+  const accountBalances = combinedAccounts.map((acc: any) => {
     const rawCode = String(acc.code || acc.account_code || '');
-    const lines = journalLines.filter(l => {
+    const lines = journalLines.filter((l: any) => {
       const lineAccId = String(l.account_id || '');
       return (
         lineAccId === acc.id ||
-        lineAccId === rawCode ||
-        lineAccId.replace('acc_', '') === rawCode
+        (rawCode && (lineAccId === rawCode || lineAccId.replace(/^acc_/, '') === rawCode))
       );
     });
 
-    const debit = lines.reduce((sum, l) => sum + (Number(l.debit) || 0), 0);
-    const credit = lines.reduce((sum, l) => sum + (Number(l.credit) || 0), 0);
-    const net = acc.normal_balance === 'Debit' ? (debit - credit) : (credit - debit);
+    const debit = lines.reduce((sum: number, l: any) => sum + (Number(l.debit) || 0), 0);
+    const credit = lines.reduce((sum: number, l: any) => sum + (Number(l.credit) || 0), 0);
+    const category = normalizeCategory(String(acc.category || ''), String(acc.type || ''), rawCode);
+    const normalBal = acc.normal_balance || (category === 'Asset' || category === 'Expense' ? 'Debit' : 'Credit');
+
+    // For financial statements: Assets/Expenses carry Debit-normal (+Dr - Cr), Liabilities/Equity/Revenue carry Credit-normal (+Cr - Dr).
+    // Contra-Assets (Asset category with Credit normal balance) appear as negative asset carrying reductions in Total Assets.
+    const statementNet =
+      category === 'Asset' || category === 'Expense'
+        ? debit - credit
+        : credit - debit;
 
     return {
       id: acc.id,
       code: rawCode,
       account_code: rawCode,
       name: acc.name,
-      category: acc.category || acc.type || 'Asset',
-      type: acc.type || acc.category || 'Asset',
-      report_group: acc.report_group || acc.category,
-      normal_balance: acc.normal_balance || 'Debit',
+      category,
+      type: acc.type || category,
+      report_group: acc.report_group || category,
+      normal_balance: normalBal,
       debit: Number(debit.toFixed(2)),
       credit: Number(credit.toFixed(2)),
-      balance: Number(net.toFixed(2))
+      balance: Number(statementNet.toFixed(2))
     };
   });
 
   // 1. Group into standard CDA Statement of Financial Position Categories
-  // Assets
-  const currentAssets = accountBalances.filter(a => 
-    a.category === 'Asset' && (
-      a.report_group === 'Current Assets' || 
-      a.code.startsWith('11')
-    )
+  const assetAccounts = accountBalances.filter(a => a.category === 'Asset');
+  const currentAssets = assetAccounts.filter(
+    a => a.report_group === 'Current Assets' || a.code.startsWith('11')
   );
-  const loansAndReceivables = accountBalances.filter(a => 
-    a.category === 'Asset' && (
-      a.report_group === 'Loans and Receivables' || 
-      a.report_group === 'Receivables' || 
-      a.report_group === 'Contra-Asset' ||
-      a.code.startsWith('12') || 
-      a.code.startsWith('13')
-    )
+  const currentSet = new Set(currentAssets.map(a => a.id));
+  const loansAndReceivables = assetAccounts.filter(
+    a =>
+      !currentSet.has(a.id) &&
+      (a.report_group === 'Loans and Receivables' ||
+        a.report_group === 'Receivables' ||
+        a.report_group === 'Contra-Asset' ||
+        a.code.startsWith('12') ||
+        a.code.startsWith('13'))
   );
-  const ppeAndNonCurrent = accountBalances.filter(a => 
-    a.category === 'Asset' && (
-      a.report_group === 'Property, Plant & Equipment' || 
-      a.report_group === 'Non-current Assets' ||
-      a.code.startsWith('15')
-    )
+  const loanSet = new Set(loansAndReceivables.map(a => a.id));
+  const ppeAndNonCurrent = assetAccounts.filter(
+    a => !currentSet.has(a.id) && !loanSet.has(a.id)
   );
 
   const totalCurrentAssets = Number(currentAssets.reduce((s, a) => s + a.balance, 0).toFixed(2));
@@ -6738,61 +7153,44 @@ router.get('/reports/financial-statements', (req: Request, res: Response) => {
   const totalAssets = Number((totalCurrentAssets + totalLoansReceivables + totalPPE).toFixed(2));
 
   // Liabilities
-  const depositLiabilities = accountBalances.filter(a => 
-    a.category === 'Liability' && (
-      a.report_group === 'Deposit Liabilities' || 
-      a.code.startsWith('21')
-    )
+  const liabilityAccounts = accountBalances.filter(a => a.category === 'Liability');
+  const depositLiabilities = liabilityAccounts.filter(
+    a => a.report_group === 'Deposit Liabilities' || a.code.startsWith('21')
   );
-  const currentLiabilities = accountBalances.filter(a => 
-    a.category === 'Liability' && (
-      a.report_group === 'Current Liabilities' || 
-      a.report_group === 'Long-term Liabilities' ||
-      a.code.startsWith('22')
-    )
-  );
+  const depSet = new Set(depositLiabilities.map(a => a.id));
+  const currentLiabilities = liabilityAccounts.filter(a => !depSet.has(a.id));
 
   const totalDepositLiabilities = Number(depositLiabilities.reduce((s, a) => s + a.balance, 0).toFixed(2));
   const totalCurrentLiabilities = Number(currentLiabilities.reduce((s, a) => s + a.balance, 0).toFixed(2));
   const totalLiabilities = Number((totalDepositLiabilities + totalCurrentLiabilities).toFixed(2));
 
   // Revenues (Statement of Operations)
-  const revenues = accountBalances.filter(a => 
-    a.category === 'Revenue' || 
-    a.type === 'Income' || 
-    a.code.startsWith('4')
-  );
+  const revenues = accountBalances.filter(a => a.category === 'Revenue');
   const totalRevenues = Number(revenues.reduce((s, a) => s + a.balance, 0).toFixed(2));
 
   // Expenses (Statement of Operations)
-  const expenses = accountBalances.filter(a => 
-    a.category === 'Expense' || 
-    a.type === 'Expense' || 
-    a.code.startsWith('5')
-  );
+  const expenses = accountBalances.filter(a => a.category === 'Expense');
   const totalExpenses = Number(expenses.reduce((s, a) => s + a.balance, 0).toFixed(2));
 
   // Net Operating Surplus
   const netSurplus = Number((totalRevenues - totalExpenses).toFixed(2));
 
-  // Equity (including Paid-Up Share Capital, Statutory Reserves, and Current Period Undivided Net Surplus)
-  const shareCapital = accountBalances.filter(a => 
-    a.category === 'Equity' && (
-      a.report_group === 'Share Capital' || 
-      a.code.startsWith('31')
-    )
+  // Equity (including Paid-Up Share Capital, Statutory Reserves, Retained Earnings, and Current Period Undivided Net Surplus)
+  const equityAccounts = accountBalances.filter(a => a.category === 'Equity' && a.code !== '3900');
+  const existing3900 = accountBalances.find(a => a.category === 'Equity' && a.code === '3900');
+  const prior3900Bal = existing3900 ? existing3900.balance : 0;
+
+  const shareCapital = equityAccounts.filter(
+    a => a.report_group === 'Share Capital' || a.code.startsWith('31')
   );
-  const statutoryReserves = accountBalances.filter(a => 
-    a.category === 'Equity' && (
-      a.report_group === 'Statutory Reserves' || 
-      (a.code.startsWith('32') && a.code !== '3900')
-    )
-  );
+  const scSet = new Set(shareCapital.map(a => a.id));
+  const statutoryReserves = equityAccounts.filter(a => !scSet.has(a.id));
 
   const totalShareCapital = Number(shareCapital.reduce((s, a) => s + a.balance, 0).toFixed(2));
   const totalReserves = Number(statutoryReserves.reduce((s, a) => s + a.balance, 0).toFixed(2));
 
   // Create an explicit Undivided Net Surplus line item in Equity to balance Assets
+  const combinedNetSurplus = Number((netSurplus + prior3900Bal).toFixed(2));
   const undividedSurplusAccount = {
     id: 'acc_3900',
     code: '3900',
@@ -6802,13 +7200,13 @@ router.get('/reports/financial-statements', (req: Request, res: Response) => {
     type: 'Equity',
     report_group: 'Equity Surplus',
     normal_balance: 'Credit',
-    balance: netSurplus,
-    debit: netSurplus < 0 ? Math.abs(netSurplus) : 0,
-    credit: netSurplus >= 0 ? netSurplus : 0
+    balance: combinedNetSurplus,
+    debit: combinedNetSurplus < 0 ? Math.abs(combinedNetSurplus) : 0,
+    credit: combinedNetSurplus >= 0 ? combinedNetSurplus : 0
   };
 
   const equityWithSurplus = [...shareCapital, ...statutoryReserves, undividedSurplusAccount];
-  const totalEquity = Number((totalShareCapital + totalReserves + netSurplus).toFixed(2));
+  const totalEquity = Number((totalShareCapital + totalReserves + combinedNetSurplus).toFixed(2));
   const totalLiabilitiesAndEquity = Number((totalLiabilities + totalEquity).toFixed(2));
   const isBalanced = Math.abs(totalAssets - totalLiabilitiesAndEquity) < 0.01;
 
@@ -6824,7 +7222,7 @@ router.get('/reports/financial-statements', (req: Request, res: Response) => {
           { category: 'Current Liabilities', accounts: currentLiabilities, total: totalCurrentLiabilities },
           { category: 'Share Capital', accounts: shareCapital, total: totalShareCapital },
           { category: 'Statutory Reserves', accounts: statutoryReserves, total: totalReserves },
-          { category: 'Undivided Net Surplus', accounts: [undividedSurplusAccount], total: netSurplus }
+          { category: 'Undivided Net Surplus', accounts: [undividedSurplusAccount], total: combinedNetSurplus }
         ],
         assets: [...currentAssets, ...loansAndReceivables, ...ppeAndNonCurrent],
         liabilities: [...depositLiabilities, ...currentLiabilities],
@@ -6838,7 +7236,7 @@ router.get('/reports/financial-statements', (req: Request, res: Response) => {
         total_liabilities: totalLiabilities,
         total_share_capital: totalShareCapital,
         total_reserves: totalReserves,
-        net_surplus: netSurplus,
+        net_surplus: combinedNetSurplus,
         total_equity: totalEquity,
         total_liabilities_and_equity: totalLiabilitiesAndEquity,
         is_balanced: isBalanced
@@ -7554,7 +7952,7 @@ router.get(['/reports/member-transactions', '/api/reports/member-transactions'],
   });
 });
 
-// 4. Subsidiary Ledger (SL) Report covering Loans, Savings, and Share Capital (CBU)
+// 4. Subsidiary Ledger (SL) Report covering Loans, Savings, Share Capital (CBU), and ALL GL/Cash/Member Subsidiaries
 router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (req: Request, res: Response) => {
   const period_id = req.query.period_id as string;
   const branch_id = (req.query.branch_id as string) || getEffectiveBranchId(req);
@@ -7594,11 +7992,30 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
   const savingsProducts = db.getTable('savings_products') || [];
   const shareAccounts = db.getTable('share_capital_accounts') || [];
   const cbuTx = db.getTable('share_capital_transactions') || [];
+  const cashAccounts = db.getTable('cash_accounts') || [];
+  const chartAccounts = db.getTable('chart_of_accounts') || [];
+  const journalEntries = db.getTable('journal_entries') || [];
+  const journalLines = db.getTable('journal_lines') || [];
 
   const memberMap = new Map(members.map(m => [m.id, m]));
   const branchMap = new Map(branches.map(b => [b.id, b]));
   const loanProductMap = new Map(loanProducts.map(p => [p.id, p]));
   const savingsProductMap = new Map(savingsProducts.map(p => [p.id, p]));
+  const cashAccountMap = new Map(cashAccounts.map(c => [c.id, c]));
+  const loanByIdOrNo = new Map<string, any>();
+  loans.forEach(l => {
+    loanByIdOrNo.set(l.id, l);
+    if (l.loan_account_no) loanByIdOrNo.set(l.loan_account_no, l);
+  });
+  const coaMap = new Map<string, any>();
+  chartAccounts.forEach(a => {
+    coaMap.set(a.id, a);
+    if (a.code) coaMap.set(String(a.code), a);
+    if (a.account_code) coaMap.set(String(a.account_code), a);
+  });
+
+  // Track source receipt / voucher references already emitted from specialized sub-ledgers to avoid duplication
+  const coveredRefs = new Set<string>();
 
   const accounts: any[] = [];
   const allEntries: any[] = [];
@@ -7614,6 +8031,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
     total_savings_withdrawals: 0,
     total_share_capital_balance: 0,
     total_shares_count: 0,
+    total_subsidiary_postings: 0,
     accounts_count: 0,
     entries_count: 0
   };
@@ -7633,17 +8051,22 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const memName = mem ? `${mem.first_name} ${mem.last_name}` : 'Unknown Member';
       const principal = Number(loan.principal_amount || 0);
       const disbDate = (loan.disbursement_date || loan.created_at || '').slice(0, 10);
+      if (loan.loan_account_no) coveredRefs.add(String(loan.loan_account_no));
+      coveredRefs.add(`DISB-${loan.loan_account_no || loan.id}`);
 
-      // Collect all payments matching this loan by id, loan_account_no, or account_no
-      const pmtList = loanPayments.filter(p => 
-        p.loan_id === loan.id || 
-        p.loan_id === loan.loan_account_no ||
-        (p.account_no && (p.account_no === loan.loan_account_no || p.account_no === loan.id)) ||
-        (p.loan_account_no && (p.loan_account_no === loan.loan_account_no || p.loan_account_no === loan.id)) ||
-        (p.member_id === loan.member_id && (p.notes || '').includes(loan.loan_account_no))
-      ).map(p => ({ ...p }));
+      const pmtList = loanPayments
+        .filter(p =>
+          String(p.status || '').toLowerCase() !== 'reversed' &&
+          (
+            p.loan_id === loan.id ||
+            p.loan_id === loan.loan_account_no ||
+            (p.account_no && (p.account_no === loan.loan_account_no || p.account_no === loan.id)) ||
+            (p.loan_account_no && (p.loan_account_no === loan.loan_account_no || p.loan_account_no === loan.id)) ||
+            (p.member_id === loan.member_id && loan.loan_account_no && (p.notes || '').includes(loan.loan_account_no))
+          )
+        )
+        .map(p => ({ ...p }));
 
-      // Also incorporate any paid installments from loan_amortization_schedules not yet in loanPayments
       const schedules = loanSchedules.filter(s => s.loan_id === loan.id);
       schedules.forEach(s => {
         const isPaidSched = s.status === 'Paid' || Number(s.paid_principal || 0) > 0 || Number(s.paid_interest || 0) > 0;
@@ -7654,9 +8077,10 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           const sPen = Number(s.paid_penalty || 0);
           const sTotal = Number((sPrin + sInt + sPen).toFixed(2));
 
-          const alreadyInList = pmtList.some(p => 
-            p.installment_no === s.installment_no || 
-            ((p.payment_date || '').slice(0, 10) === sDate && Math.abs(Number(p.total_amount || p.amount || 0) - sTotal) < 0.05)
+          const alreadyInList = pmtList.some(
+            p =>
+              p.installment_no === s.installment_no ||
+              ((p.payment_date || '').slice(0, 10) === sDate && Math.abs(Number(p.total_amount || p.amount || 0) - sTotal) < 0.05)
           );
 
           if (!alreadyInList && (sPrin > 0 || sInt > 0)) {
@@ -7680,10 +8104,13 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
 
       pmtList.sort((a, b) => (a.payment_date || a.created_at || '').localeCompare(b.payment_date || b.created_at || ''));
 
-      // Process payment breakdowns across all schemas
       const processedPayments = pmtList.map(pmt => {
-        const pmtAllocations = allocations.filter(a => 
-          a.payment_id === pmt.id || a.loan_payment_id === pmt.id || a.id === pmt.id
+        if (pmt.receipt_no) coveredRefs.add(String(pmt.receipt_no));
+        if (pmt.receipt_number) coveredRefs.add(String(pmt.receipt_number));
+        if (pmt.reference_id) coveredRefs.add(String(pmt.reference_id));
+
+        const pmtAllocations = allocations.filter(
+          a => a.payment_id === pmt.id || a.loan_payment_id === pmt.id || a.id === pmt.id
         );
 
         let pPrincipal = 0;
@@ -7722,7 +8149,6 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           });
         }
 
-        // Direct fallback from payment record
         if (pPrincipal === 0 && pInterest === 0 && pPenalty === 0 && pFee === 0) {
           pPrincipal = Number(pmt.principal_amount || pmt.principal_paid || 0);
           pInterest = Number(pmt.interest_amount || pmt.interest_paid || 0);
@@ -7773,7 +8199,6 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       let runningBal = principal;
       const entries: any[] = [];
 
-      // If filtering by strict date range and disbDate is before start, show beginning balance entry
       if (date_scope !== 'all' && effectiveStart && disbDate < effectiveStart) {
         let priorPrincipalPaid = 0;
         processedPayments.forEach(p => {
@@ -7790,6 +8215,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           account_id: loan.id,
           account_number: loan.loan_account_no || loan.id,
           ledger_type: 'loan',
+          subsidiary_type: 'Loan',
+          subsidiary_id: loan.id,
+          account_code: '1210',
           member_id: loan.member_id,
           member_name: memName,
           member_no: mem?.member_no || 'MEM-N/A',
@@ -7810,7 +8238,6 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           contra_gl_account: '1210 - Loans Receivable (Opening Balance)'
         });
 
-        // Add payments occurring on or after effectiveStart
         processedPayments.forEach(p => {
           if (p.pDate >= effectiveStart) {
             runningBal = Math.max(0, Number((runningBal - p.pPrincipal).toFixed(2)));
@@ -7820,6 +8247,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
                 account_id: loan.id,
                 account_number: loan.loan_account_no || loan.id,
                 ledger_type: 'loan',
+                subsidiary_type: 'Loan',
+                subsidiary_id: loan.id,
+                account_code: '1210',
                 member_id: loan.member_id,
                 member_name: memName,
                 member_no: mem?.member_no || 'MEM-N/A',
@@ -7843,13 +8273,15 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           }
         });
       } else {
-        // Normal or complete history view
         if (inDateRange(disbDate)) {
           entries.push({
             id: `disb_${loan.id}`,
             account_id: loan.id,
             account_number: loan.loan_account_no || loan.id,
             ledger_type: 'loan',
+            subsidiary_type: 'Loan',
+            subsidiary_id: loan.id,
+            account_code: '1210',
             member_id: loan.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
@@ -7879,6 +8311,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
               account_id: loan.id,
               account_number: loan.loan_account_no || loan.id,
               ledger_type: 'loan',
+              subsidiary_type: 'Loan',
+              subsidiary_id: loan.id,
+              account_code: '1210',
               member_id: loan.member_id,
               member_name: memName,
               member_no: mem?.member_no || 'MEM-N/A',
@@ -7913,6 +8348,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         id: loan.id,
         account_number: loan.loan_account_no || loan.id,
         ledger_type: 'loan',
+        subsidiary_type: 'Loan',
+        subsidiary_id: loan.id,
         member_id: loan.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
@@ -7950,11 +8387,13 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       if (status && status !== 'all' && sa.status !== status) return;
 
       const mem = memberMap.get(sa.member_id);
-      const branch = branchMap.get(sa.branch_id);
+      const branch = branchMap.get(sa.branch_id || mem?.branch_id);
       const prod = savingsProductMap.get(sa.savings_product_id);
-      const memName = mem ? `${mem.first_name} ${mem.last_name}` : 'Unknown Member';
+      const memName = mem ? `${mem.first_name} ${mem.last_name}` : (sa.member_name || 'Unknown Member');
+      if (sa.account_number) coveredRefs.add(String(sa.account_number));
 
-      const txList = savingsTx.filter(t => t.savings_account_id === sa.id)
+      const txList = savingsTx
+        .filter(t => t.savings_account_id === sa.id)
         .sort((a, b) => (a.transaction_date || '').localeCompare(b.transaction_date || ''));
 
       let runningBal = 0;
@@ -7963,9 +8402,15 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const entries: any[] = [];
 
       txList.forEach(tx => {
+        if (tx.transaction_no) coveredRefs.add(String(tx.transaction_no));
+        if (tx.reference_no) coveredRefs.add(String(tx.reference_no));
+
         const amt = Number(tx.amount || 0);
         const type = String(tx.type || 'DEPOSIT').toUpperCase();
-        const isDep = ['DEPOSIT', 'INTEREST_POSTING'].includes(type);
+        const isDep =
+          ['DEPOSIT', 'INTEREST_POSTING', 'INTEREST', 'INTEREST_CREDIT', 'CREDIT'].includes(type) ||
+          type.includes('DEPOSIT') ||
+          type.includes('INTEREST');
 
         if (isDep) {
           runningBal += amt;
@@ -7981,7 +8426,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           let sDestName = 'Cash on Hand';
           let sContra = '2110 - Savings Deposits Payable';
 
-          if (type === 'INTEREST_POSTING') {
+          if (type.includes('INTEREST')) {
             sDestCode = '2110';
             sDestName = 'Savings Deposits Payable';
             sContra = '5110 - Interest Expense on Deposits';
@@ -8000,17 +8445,20 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             account_id: sa.id,
             account_number: sa.account_number || sa.id,
             ledger_type: 'savings',
+            subsidiary_type: 'Savings',
+            subsidiary_id: sa.id,
+            account_code: '2110',
             member_id: sa.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
             date: tDate,
-            ref_no: tx.transaction_no || tx.id,
-            description: tx.notes || `Savings ${type}`,
+            ref_no: tx.transaction_no || tx.reference_no || tx.id,
+            description: tx.notes || `Savings ${tx.type || type}`,
             type,
             debit: !isDep ? amt : 0,
             credit: isDep ? amt : 0,
             principal_paid: 0,
-            interest_paid: type === 'INTEREST_POSTING' ? amt : 0,
+            interest_paid: type.includes('INTEREST') ? amt : 0,
             penalty_paid: 0,
             fee_paid: type === 'FEE_DEDUCTION' ? amt : 0,
             running_balance: Number(runningBal.toFixed(2)),
@@ -8031,12 +8479,14 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         id: sa.id,
         account_number: sa.account_number || sa.id,
         ledger_type: 'savings',
+        subsidiary_type: 'Savings',
+        subsidiary_id: sa.id,
         member_id: sa.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
         member_address: mem?.address || '',
         member_contact: mem?.contact_no || '',
-        branch_id: sa.branch_id || 'branch_tar',
+        branch_id: sa.branch_id || mem?.branch_id || 'branch_tar',
         branch_name: branch?.name || 'Main Branch',
         product_name: prod?.name || 'Regular Savings',
         product_code: prod?.code || 'SAV',
@@ -8057,15 +8507,18 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
   // 3. SHARE CAPITAL (CBU)
   if (['all', 'share_capital', 'cbu'].includes(ledger_type)) {
     shareAccounts.forEach(sca => {
-      if (branch_id && branch_id !== 'all' && sca.branch_id !== branch_id) return;
+      const mem = memberMap.get(sca.member_id);
+      const effectiveBranch = sca.branch_id || mem?.branch_id || 'branch_tar';
+      if (branch_id && branch_id !== 'all' && effectiveBranch !== branch_id) return;
       if (member_id && member_id !== 'all' && sca.member_id !== member_id) return;
       if (status && status !== 'all' && sca.status !== status) return;
 
-      const mem = memberMap.get(sca.member_id);
-      const branch = branchMap.get(sca.branch_id);
-      const memName = mem ? `${mem.first_name} ${mem.last_name}` : 'Unknown Member';
+      const branch = branchMap.get(effectiveBranch);
+      const memName = mem ? `${mem.first_name} ${mem.last_name}` : (sca.member_name || 'Unknown Member');
+      if (sca.account_number) coveredRefs.add(String(sca.account_number));
 
-      const txList = cbuTx.filter(t => t.share_account_id === sca.id)
+      const txList = cbuTx
+        .filter(t => t.share_account_id === sca.id || t.share_capital_account_id === sca.id)
         .sort((a, b) => (a.transaction_date || '').localeCompare(b.transaction_date || ''));
 
       let runningBal = 0;
@@ -8073,10 +8526,19 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const entries: any[] = [];
 
       txList.forEach(tx => {
+        if (tx.receipt_no) coveredRefs.add(String(tx.receipt_no));
+        if (tx.reference_no) coveredRefs.add(String(tx.reference_no));
+
         const amt = Number(tx.amount || 0);
         const shs = Number(tx.shares || 0);
         const type = String(tx.type || 'PAYMENT').toUpperCase();
-        const isCredit = ['PAYMENT', 'SUBSCRIPTION', 'DIVIDEND_PATRONAGE'].includes(type);
+        const isWithdrawal =
+          type.includes('WITHDRAW') ||
+          type.includes('REDEEM') ||
+          type.includes('REFUND') ||
+          type.includes('DEBIT') ||
+          type.includes('REVERS');
+        const isCredit = !isWithdrawal;
 
         if (isCredit) {
           runningBal += amt;
@@ -8097,12 +8559,15 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             account_id: sca.id,
             account_number: sca.account_number || sca.id,
             ledger_type: 'share_capital',
+            subsidiary_type: 'Share Capital',
+            subsidiary_id: sca.id,
+            account_code: '3110',
             member_id: sca.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
             date: tDate,
-            ref_no: tx.receipt_no || tx.id,
-            description: `CBU ${type} (${shs} shares)`,
+            ref_no: tx.receipt_no || tx.reference_no || tx.id,
+            description: tx.notes || `CBU ${tx.type || type} (${shs} shares)`,
             type,
             shares: shs,
             debit: !isCredit ? amt : 0,
@@ -8117,20 +8582,27 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         }
       });
 
-      const currentBal = sca.paid_amount !== undefined ? Number(sca.paid_amount) : runningBal;
+      const currentBal =
+        sca.paid_up_amount !== undefined
+          ? Number(sca.paid_up_amount)
+          : sca.paid_amount !== undefined
+          ? Number(sca.paid_amount)
+          : runningBal;
       kpis.total_share_capital_balance += currentBal;
-      kpis.total_shares_count += Number(sca.subscribed_shares || runningShares);
+      kpis.total_shares_count += Number(sca.paid_up_shares ?? sca.subscribed_shares ?? runningShares);
 
       const accountObj = {
         id: sca.id,
         account_number: sca.account_number || sca.id,
         ledger_type: 'share_capital',
+        subsidiary_type: 'Share Capital',
+        subsidiary_id: sca.id,
         member_id: sca.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
         member_address: mem?.address || '',
         member_contact: mem?.contact_no || '',
-        branch_id: sca.branch_id || 'branch_tar',
+        branch_id: effectiveBranch,
         branch_name: branch?.name || 'Main Branch',
         product_name: 'Common Share Capital (CBU)',
         product_code: 'CBU',
@@ -8143,6 +8615,196 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       };
 
       accounts.push(accountObj);
+      entries.forEach(e => allEntries.push(e));
+    });
+  }
+
+  // 4. ALL JOURNAL TRANSACTIONS WITH SUBSIDIARIES (Member, Loan, Savings, Cash/Vault/Bank, Asset, GL Sub-Ledgers)
+  if (['all', 'gl_subsidiary', 'subsidiary', 'cash', 'member'].includes(ledger_type)) {
+    const autoSystemRefTypes = new Set([
+      'LOAN_DISBURSEMENT',
+      'LOAN_PAYMENT',
+      'SAVINGS_DEPOSIT',
+      'SAVINGS_WITHDRAWAL',
+      'CBU_PAYMENT',
+      'SHARE_CAPITAL_PAYMENT'
+    ]);
+
+    const subGroupMap = new Map<string, { meta: any; rawEntries: any[] }>();
+
+    const sortedJournals = [...journalEntries]
+      .filter(je => String(je.status || 'Posted').toLowerCase() !== 'reversed')
+      .sort((a, b) => (a.posting_date || a.posted_at || '').localeCompare(b.posting_date || b.posted_at || ''));
+
+    sortedJournals.forEach(je => {
+      if (branch_id && branch_id !== 'all' && je.branch_id !== branch_id) return;
+      if (loan_id && loan_id !== 'all') {
+        const jeLinesForLoan = journalLines.filter(jl => jl.journal_entry_id === je.id);
+        const matchesLoan = jeLinesForLoan.some(l => l.subsidiary_id === loan_id);
+        if (!matchesLoan) return;
+      }
+
+      const jDate = (je.posting_date || je.posted_at || '').slice(0, 10);
+      if (!inDateRange(jDate)) return;
+
+      const refTypeUpper = String(je.reference_type || '').toUpperCase();
+      const vNo = String(je.voucher_number || '');
+      const refId = String(je.reference_id || '');
+
+      // Skip entries already represented by the dedicated Loan / Savings / CBU transactional tables
+      if (autoSystemRefTypes.has(refTypeUpper) && (coveredRefs.has(vNo) || coveredRefs.has(refId))) {
+        return;
+      }
+      if (coveredRefs.has(vNo) && !['OPENING_BALANCE', 'MANUAL_JOURNAL', 'CASH_RECEIPT', 'CASH_DISBURSEMENT', 'JOURNAL_IMPORT'].includes(refTypeUpper)) {
+        return;
+      }
+
+      const jeLines = journalLines.filter(jl => jl.journal_entry_id === je.id);
+      const branch = branchMap.get(je.branch_id);
+
+      jeLines.forEach(line => {
+        const subTypeRaw = String(line.subsidiary_type || (je.member_id ? 'Member' : '')).trim();
+        const subIdRaw = line.subsidiary_id ? String(line.subsidiary_id).trim() : (subTypeRaw === 'Member' && je.member_id ? String(je.member_id) : '');
+
+        if (!subTypeRaw && !subIdRaw) return;
+        // Skip generic catch-all lines without a concrete subsidiary target when type is purely Asset/Income/Expense
+        if (!subIdRaw && ['asset', 'income', 'expense'].includes(subTypeRaw.toLowerCase())) return;
+
+        const subTypeNorm = subTypeRaw || (memberMap.has(subIdRaw) ? 'Member' : cashAccountMap.has(subIdRaw) ? 'Cash' : loanByIdOrNo.has(subIdRaw) ? 'Loan' : 'GL Subsidiary');
+        const subTypeLower = subTypeNorm.toLowerCase();
+
+        // Filter by member_id when requested
+        let resolvedMember =
+          subTypeLower === 'member'
+            ? memberMap.get(subIdRaw)
+            : je.member_id
+            ? memberMap.get(je.member_id)
+            : undefined;
+
+        if (subTypeLower === 'loan' && !resolvedMember) {
+          const ln = loanByIdOrNo.get(subIdRaw);
+          if (ln) resolvedMember = memberMap.get(ln.member_id);
+        }
+
+        if (member_id && member_id !== 'all') {
+          const lineMatchesMember = resolvedMember?.id === member_id || subIdRaw === member_id || je.member_id === member_id;
+          if (!lineMatchesMember) return;
+        }
+
+        const acc = coaMap.get(line.account_id) || coaMap.get(String(line.account_id || '').replace(/^acc_/, ''));
+        const accCode = String(acc?.code || acc?.account_code || String(line.account_id || '').replace(/^acc_/, ''));
+        const accName = acc?.name || `GL ${accCode}`;
+        const normalBal = acc?.normal_balance || (['1', '5'].includes(accCode.charAt(0)) ? 'Debit' : 'Credit');
+
+        const dr = Number(line.debit || 0);
+        const cr = Number(line.credit || 0);
+
+        const cashAcc = subTypeLower === 'cash' ? cashAccountMap.get(subIdRaw) : undefined;
+        const loanRef = subTypeLower === 'loan' ? loanByIdOrNo.get(subIdRaw) : undefined;
+
+        const entityLabel = resolvedMember
+          ? `${resolvedMember.first_name} ${resolvedMember.last_name}`
+          : cashAcc
+          ? cashAcc.name
+          : loanRef
+          ? `Loan #${loanRef.loan_account_no || loanRef.id}`
+          : subIdRaw || subTypeNorm;
+
+        const entityCode = resolvedMember
+          ? resolvedMember.member_no || resolvedMember.id
+          : cashAcc
+          ? cashAcc.code || cashAcc.id
+          : loanRef
+          ? loanRef.loan_account_no || loanRef.id
+          : subIdRaw || accCode;
+
+        // Find counterpart GL lines on this voucher
+        const siblingLines = jeLines.filter(s => s.id !== line.id);
+        const isDr = dr > 0;
+        const counterpartLines = siblingLines.filter(s => (isDr ? Number(s.credit || 0) > 0 : Number(s.debit || 0) > 0));
+        const fallbackCounterparts = counterpartLines.length > 0 ? counterpartLines : siblingLines;
+        const contraText =
+          fallbackCounterparts
+            .map(s => {
+              const ca = coaMap.get(s.account_id) || coaMap.get(String(s.account_id || '').replace(/^acc_/, ''));
+              return `${ca?.code || ca?.account_code || s.account_id} - ${ca?.name || 'GL Account'}`;
+            })
+            .join(' / ') || '-';
+
+        const bucketKey = `${subTypeNorm}:${subIdRaw || accCode}:${accCode}`;
+        if (!subGroupMap.has(bucketKey)) {
+          subGroupMap.set(bucketKey, {
+            meta: {
+              id: `sub_${bucketKey}`,
+              account_number: `${accCode} · ${entityCode}`,
+              ledger_type: 'gl_subsidiary',
+              subsidiary_type: subTypeNorm,
+              subsidiary_id: subIdRaw || accCode,
+              account_code: accCode,
+              member_id: resolvedMember?.id || subIdRaw || '',
+              member_no: entityCode,
+              member_name: entityLabel,
+              member_address: resolvedMember?.address || '',
+              member_contact: resolvedMember?.contact_no || '',
+              branch_id: je.branch_id || 'branch_tar',
+              branch_name: branch?.name || 'Main Branch',
+              product_name: `${accCode} · ${accName} (${subTypeNorm} SL)`,
+              product_code: accCode,
+              normal_balance: normalBal,
+              status: 'Active'
+            },
+            rawEntries: []
+          });
+        }
+
+        subGroupMap.get(bucketKey)!.rawEntries.push({
+          id: `sl_jl_${line.id}`,
+          account_id: `sub_${bucketKey}`,
+          account_number: `${accCode} · ${entityCode}`,
+          ledger_type: 'gl_subsidiary',
+          subsidiary_type: subTypeNorm,
+          subsidiary_id: subIdRaw || accCode,
+          account_code: accCode,
+          member_id: resolvedMember?.id || subIdRaw || '',
+          member_name: entityLabel,
+          member_no: entityCode,
+          date: jDate,
+          ref_no: je.reference_id || je.voucher_number || je.id,
+          description: `${je.voucher_number ? `[${je.voucher_number}] ` : ''}${je.description || accName}`,
+          type: je.voucher_type || je.reference_type || 'JV_SUBSIDIARY',
+          debit: dr,
+          credit: cr,
+          principal_paid: 0,
+          interest_paid: 0,
+          penalty_paid: 0,
+          fee_paid: 0,
+          destination_gl_code: accCode,
+          destination_gl_name: accName,
+          destination_gl_account: `${accCode} - ${accName}`,
+          contra_gl_account: contraText
+        });
+      });
+    });
+
+    subGroupMap.forEach(({ meta, rawEntries }) => {
+      rawEntries.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+      let runningBal = 0;
+      const entries = rawEntries.map(e => {
+        runningBal += meta.normal_balance === 'Debit' ? e.debit - e.credit : e.credit - e.debit;
+        return {
+          ...e,
+          running_balance: Number(runningBal.toFixed(2))
+        };
+      });
+
+      kpis.total_subsidiary_postings += entries.length;
+
+      accounts.push({
+        ...meta,
+        current_balance: Number(runningBal.toFixed(2)),
+        entries_count: entries.length,
+        entries
+      });
       entries.forEach(e => allEntries.push(e));
     });
   }
@@ -8175,6 +8837,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         total_savings_withdrawals: Number(kpis.total_savings_withdrawals.toFixed(2)),
         total_share_capital_balance: Number(kpis.total_share_capital_balance.toFixed(2)),
         total_shares_count: kpis.total_shares_count,
+        total_subsidiary_postings: kpis.total_subsidiary_postings,
         accounts_count: kpis.accounts_count,
         entries_count: kpis.entries_count
       },

@@ -236,54 +236,70 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   const filterList = (items: any[]) => {
     if (!items) return [];
     if (showZeroBalances) return items;
-    return items.filter((item: any) => (item.balance !== 0 && item.balance !== '0' && item.balance !== undefined) || (item.debit > 0 || item.credit > 0));
+    return items.filter((item: any) => {
+      const bal = Number(item.balance ?? item.amount ?? item.net_balance ?? 0);
+      const dr = Number(item.debit ?? 0);
+      const cr = Number(item.credit ?? 0);
+      return Math.abs(bal) >= 0.005 || dr > 0 || cr > 0;
+    });
   };
 
   const filteredTbAccounts = useMemo(() => {
     if (!data?.accounts) return [];
     if (showZeroBalances) return data.accounts;
-    return data.accounts.filter((a: any) => (a.debit || 0) > 0 || (a.credit || 0) > 0);
+    return data.accounts.filter((a: any) => Number(a.debit || 0) > 0 || Number(a.credit || 0) > 0);
   }, [data?.accounts, showZeroBalances]);
 
-  // Breakdown categorization for Balance Sheet
+  // Breakdown categorization for Balance Sheet (non-overlapping catch-all so no Asset is hidden)
   const assetBreakdown = useMemo(() => {
     const all = data?.assets || [];
-    const current = all.filter((a: any) => a.report_group === 'Current Assets' || a.code?.startsWith('11'));
-    const loans = all.filter((a: any) => a.report_group === 'Loans and Receivables' || a.report_group === 'Receivables' || a.report_group === 'Contra-Asset' || a.code?.startsWith('12') || a.code?.startsWith('13'));
-    const ppe = all.filter((a: any) => a.report_group === 'Property, Plant & Equipment' || a.report_group === 'Non-current Assets' || a.code?.startsWith('15'));
+    const current = all.filter((a: any) => a.report_group === 'Current Assets' || String(a.code || '').startsWith('11'));
+    const currentSet = new Set(current.map((a: any) => a.id || a.code));
+    const loans = all.filter((a: any) => !currentSet.has(a.id || a.code) && (
+      a.report_group === 'Loans and Receivables' ||
+      a.report_group === 'Receivables' ||
+      a.report_group === 'Contra-Asset' ||
+      String(a.code || '').startsWith('12') ||
+      String(a.code || '').startsWith('13')
+    ));
+    const loansSet = new Set(loans.map((a: any) => a.id || a.code));
+    const ppe = all.filter((a: any) => !currentSet.has(a.id || a.code) && !loansSet.has(a.id || a.code));
     return {
       current: filterList(current),
       loans: filterList(loans),
       ppe: filterList(ppe),
-      totalCurrent: data?.total_current_assets ?? current.reduce((s: number, a: any) => s + (a.balance || 0), 0),
-      totalLoans: data?.total_loans_receivables ?? loans.reduce((s: number, a: any) => s + (a.balance || 0), 0),
-      totalPpe: data?.total_ppe ?? ppe.reduce((s: number, a: any) => s + (a.balance || 0), 0)
+      totalCurrent: data?.total_current_assets ?? current.reduce((s: number, a: any) => s + Number(a.balance || 0), 0),
+      totalLoans: data?.total_loans_receivables ?? loans.reduce((s: number, a: any) => s + Number(a.balance || 0), 0),
+      totalPpe: data?.total_ppe ?? ppe.reduce((s: number, a: any) => s + Number(a.balance || 0), 0)
     };
   }, [data?.assets, data?.total_current_assets, data?.total_loans_receivables, data?.total_ppe, showZeroBalances]);
 
   const liabBreakdown = useMemo(() => {
     const all = data?.liabilities || [];
-    const deposits = all.filter((l: any) => l.report_group === 'Deposit Liabilities' || l.code?.startsWith('21'));
-    const payables = all.filter((l: any) => l.report_group !== 'Deposit Liabilities' && !l.code?.startsWith('21'));
+    const deposits = all.filter((l: any) => l.report_group === 'Deposit Liabilities' || String(l.code || '').startsWith('21'));
+    const depSet = new Set(deposits.map((l: any) => l.id || l.code));
+    const payables = all.filter((l: any) => !depSet.has(l.id || l.code));
     return {
       deposits: filterList(deposits),
       payables: filterList(payables),
-      totalDeposits: data?.total_deposit_liabilities ?? deposits.reduce((s: number, l: any) => s + (l.balance || 0), 0),
-      totalPayables: data?.total_current_liabilities ?? payables.reduce((s: number, l: any) => s + (l.balance || 0), 0)
+      totalDeposits: data?.total_deposit_liabilities ?? deposits.reduce((s: number, l: any) => s + Number(l.balance || 0), 0),
+      totalPayables: data?.total_current_liabilities ?? payables.reduce((s: number, l: any) => s + Number(l.balance || 0), 0)
     };
   }, [data?.liabilities, data?.total_deposit_liabilities, data?.total_current_liabilities, showZeroBalances]);
 
   const equityBreakdown = useMemo(() => {
     const all = data?.equity || [];
-    const shareCap = all.filter((e: any) => (e.report_group === 'Share Capital' || e.code?.startsWith('31')) && e.code !== '3900');
-    const reserves = all.filter((e: any) => (e.report_group === 'Statutory Reserves' || e.code?.startsWith('32')) && e.code !== '3900');
-    const surplus = all.find((e: any) => e.code === '3900' || e.report_group === 'Equity Surplus');
+    const withoutSurplus = all.filter((e: any) => String(e.code || '') !== '3900' && e.report_group !== 'Equity Surplus');
+    const shareCap = withoutSurplus.filter((e: any) => e.report_group === 'Share Capital' || String(e.code || '').startsWith('31'));
+    const shareSet = new Set(shareCap.map((e: any) => e.id || e.code));
+    const reserves = withoutSurplus.filter((e: any) => !shareSet.has(e.id || e.code));
+    const surplus = all.find((e: any) => String(e.code || '') === '3900' || e.report_group === 'Equity Surplus');
     return {
       shareCapital: filterList(shareCap),
       reserves: filterList(reserves),
       surplusItem: surplus,
-      totalShareCap: data?.total_share_capital ?? shareCap.reduce((s: number, e: any) => s + (e.balance || 0), 0),
-      totalReserves: data?.total_reserves ?? reserves.reduce((s: number, e: any) => s + (e.balance || 0), 0),
+      totalShareCap: data?.total_share_capital ?? shareCap.reduce((s: number, e: any) => s + Number(e.balance || 0), 0),
+      totalReserves: data?.total_reserves ?? reserves.reduce((s: number, e: any) => s + Number(e.balance || 0), 0),
       netSurplus: data?.net_surplus ?? surplus?.balance ?? 0
     };
   }, [data?.equity, data?.total_share_capital, data?.total_reserves, data?.net_surplus, showZeroBalances]);
@@ -292,6 +308,20 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   const expensesList = useMemo(() => filterList(data?.expenses || []), [data?.expenses, showZeroBalances]);
 
   const isBalanced = data?.is_balanced !== false && Math.abs((data?.total_assets || 0) - (data?.total_liabilities_and_equity || 0)) < 0.01;
+
+  const hasEmptyBranchActivity = useMemo(() => {
+    if (!data || selectedBranch === 'all') return false;
+    if (reportType === 'trial_balance') {
+      return Number(data.total_debit || 0) === 0 && Number(data.total_credit || 0) === 0;
+    }
+    if (reportType === 'balance_sheet') {
+      return Number(data.total_assets || 0) === 0 && Number(data.total_liabilities || 0) === 0 && Number(data.total_equity || 0) === 0;
+    }
+    if (reportType === 'income_statement' || reportType === 'cda_statutory') {
+      return Number(data.total_revenue || 0) === 0 && Number(data.total_expense || 0) === 0 && Number(data.net_surplus || 0) === 0;
+    }
+    return false;
+  }, [data, selectedBranch, reportType]);
 
   return (
     <div className="space-y-6">
@@ -424,6 +454,27 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
           <div className="py-12 text-center text-slate-400 space-y-2">
             <RefreshCw className="w-6 h-6 mx-auto animate-spin text-emerald-400" />
             <p className="text-xs">Computing live statement from general ledger records...</p>
+          </div>
+        )}
+
+        {!isLoading && hasEmptyBranchActivity && (
+          <div className="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start space-x-2.5 text-xs text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">No posted journal entries found for {activeBranchName}</p>
+                <p className="text-slate-400 mt-0.5">
+                  This branch currently has ₱0.00 ledger activity. Switch to Consolidated view to see all cooperative entries across branches.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleBranchChange('all')}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition"
+            >
+              Switch to All Branches (Consolidated)
+            </button>
           </div>
         )}
 
