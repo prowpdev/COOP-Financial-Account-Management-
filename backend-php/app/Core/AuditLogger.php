@@ -40,7 +40,8 @@ class AuditLogger
             }
         }
         $action = strtoupper($action);
-        $allowedActions = ['CREATE', 'UPDATE', 'DELETE', 'TRANSACTION'];
+        
+        $allowedActions = ['ADJUSTMENT','CREATE', 'UPDATE', 'DELETE', 'TRANSACTION'];
         if (!in_array($action, $allowedActions, true)) {
             throw new \InvalidArgumentException('Invalid audit action.');
         }

@@ -472,6 +472,21 @@ class AccountingController extends BaseController
 
 
     /**
+     * POST /api/accounting/journals/:id/reverse
+     */
+    public function reverseJournal(string $id): never
+    {
+        $input = $this->getRequestBody();
+        $reason = $input['reason'] ?? 'User requested reversal';
+
+        try {
+            $reversal = $this->accounting->reverseJournalEntry($id, $reason);
+            $this->success($reversal, 'Journal entry successfully reversed.');
+        } catch (\Exception $e) {
+            $this->error($e->getMessage(), 400);
+        }
+    }
+    /**
      * DELETE /api/accounting/journals/:id
      */
     public function deleteJournal(string $id): never
@@ -521,19 +536,4 @@ class AccountingController extends BaseController
         }
     }
 
-    /**
-     * POST /api/accounting/journals/:id/reverse
-     */
-    public function reverseJournal(string $id): never
-    {
-        $input = $this->getRequestBody();
-        $reason = $input['reason'] ?? 'User requested reversal';
-
-        try {
-            $reversal = $this->accounting->reverseJournalEntry($id, $reason);
-            $this->success($reversal, 'Journal entry successfully reversed.');
-        } catch (\Exception $e) {
-            $this->error($e->getMessage(), 400);
-        }
-    }
 }

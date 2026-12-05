@@ -233,7 +233,10 @@ class AccountingService
 
         return $entry;
     }
-
+    public function postCreateJournalEntry(array $data)
+    {
+         return $this->createJournalEntry($data);
+    }
     /**
      * Create balanced double-entry Journal Voucher
      */
@@ -261,7 +264,10 @@ class AccountingService
             ));
         }
 
-        $this->db->beginTransaction();
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
 
         try {
             $id = $data['id'] ?? ('je_' . bin2hex(random_bytes(6)));
@@ -328,130 +334,13 @@ class AccountingService
                     $line['subsidiary_id'] ?? null
                 ]);
             }
-            // Check if line credits Paid-up Share Capital (CBU)
-            $credit = (float)($line['credit'] ?? 0);
-            $accId = (string)($line['account_id'] ?? '');
-            $targetMemberId = $line['subsidiary_id'] ?? ($data['member_id'] ?? null);
-
-
-            /*
-            * define the account codes that are considered as Paid-up Share Capital ( CBU Settings )
-            */
-
-            if ($credit > 0 && $targetMemberId) {
-                $isShareCapital = in_array($accId, ['acc_3110', '3110', 'acc_3120', '3120', 'acc_3010', '3010', 'acc_3100', '3100'], true);
-                if (!$isShareCapital) {
-                    $coaStmt = $this->db->prepare("SELECT account_code, name, report_group FROM chart_of_accounts WHERE id = ? OR account_code = ? LIMIT 1");
-                    $coaStmt->execute([$accId, $accId]);
-                    $accRow = $coaStmt->fetch(PDO::FETCH_ASSOC);
-                    if ($accRow) {
-                        $code = (string)($accRow['account_code'] ?? '');
-                        $name = strtolower((string)($accRow['name'] ?? ''));
-                        $group = strtolower((string)($accRow['report_group'] ?? ''));
-                        if (str_starts_with($code, '311') || str_starts_with($code, '312') || str_contains($name, 'paid-up') || str_contains($name, 'paid up') || str_contains($name, 'cbu') || str_contains($group, 'paid-up')) {
-                            $isShareCapital = true;
-                        }
-                    }
-                }
-
-                if ($isShareCapital) {
-                    $branchId = BranchScope::currentBranchId();
-                    $coopId = BranchScope::getCurrentCooperativeId();
-                    // $shareCapitalSettingsStmt = $this->db->prepare("SELECT * FROM share_capital_settings WHERE cooperative_id = ? LIMIT 1");
-                    // $shareCapitalSettingsStmt->execute([$coopId]);
-                    // $shareCapitalSettings = $shareCapitalSettingsStmt->fetch(PDO::FETCH_ASSOC);
-                   
-                    try {
-                         // Find or create CBU account
-                        $cbuStmt = $this->db->prepare("SELECT * FROM share_capital_accounts WHERE member_id = ? LIMIT 1");
-                        $cbuStmt->execute([$targetMemberId]);
-                        $cbuAcc = $cbuStmt->fetch(PDO::FETCH_ASSOC);
-
-                        $parVal = (float)($cbuAcc['par_value'] ?? 100);
-                        if ($parVal <= 0) $parVal = 100;
-                        $addedShares = (int)floor($credit / $parVal);
-                        if ($addedShares <= 0) $addedShares = 1;
-
-                        if (!$cbuAcc) {
-                            
-                            $newAccId = 'cbu_' . bin2hex(random_bytes(6));
-                            $newAccNo = 'CBU-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT);
-                            $initSub = max(100, $addedShares);
-                            $insCbu = $this->db->prepare("
-                                    INSERT INTO share_capital_accounts (
-                                        id, account_number, member_id, branch_id,
-                                        subscribed_shares, subscribed_amount, paid_up_shares, paid_up_amount, status, created_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW())
-                                ");
-                               
-                            $insCbu->execute([
-                                $newAccId,
-                                $newAccNo,
-                                $targetMemberId,
-                                $branchId,
-                                $initSub,
-                                $initSub * $parVal,
-                                $addedShares,
-                                $credit
-                            ]);
-                            $cbuAccId = $newAccId;
-                            $cbuBalance = $credit;
-                        } else {
-                            $cbuAccId = $cbuAcc['id'];
-                            $newPaidShares = (int)($cbuAcc['paid_up_shares'] ?? 0) + $addedShares;
-                            $newPaidAmount = (float)($cbuAcc['paid_up_amount'] ?? 0) + $credit;
-                            $newSubShares = max((int)($cbuAcc['subscribed_shares'] ?? 0), $newPaidShares);
-                            $newSubAmount = $newSubShares * $parVal;
-
-                            $updCbu = $this->db->prepare("
-                                    UPDATE share_capital_accounts
-                                    SET paid_up_shares = ?, paid_up_amount = ?, subscribed_shares = ?, subscribed_amount = ?
-                                    WHERE id = ?
-                                ");
-                            $updCbu->execute([$newPaidShares, $newPaidAmount, $newSubShares, $newSubAmount, $cbuAccId]);
-                            $cbuBalance = $newPaidAmount;
-                        }
-                    } catch (\Throwable $th) {
-                        //throw $th;
-                        throw new \RuntimeException('Failed to update Paid-up Share Capital account: ' . $th->getMessage());
-                    }
-
-                    // Insert transaction
-                    $txId = 'sct_' . bin2hex(random_bytes(6));
-                    $insTx = $this->db->prepare("
-                            INSERT INTO share_capital_transactions (
-                                id, receipt_no,share_account_id, member_id,
-                                type, shares, amount,
-                                transaction_date, cash_account_id ,created_at, branch_id
-                            ) VALUES (?, ?, ?, ?, 'PAYMENT', ?, ?, ?, ?, NOW(), ?)
-                        ");
-                    $insTx->execute([
-                        $txId,
-                        $voucherNo,
-                        $cbuAccId,
-                        $targetMemberId,
-                        $addedShares,
-                        $credit,
-                        $postingDate,
-                        null, // cash_account_id can be set if needed
-                        $branchId
-                    ]);
-                
-                    // $insTx->execute([
-                    //     $txId,
-                    //     $cbuAccId,
-                    //     $targetMemberId,
-                    //     $addedShares,
-                    //     $credit,
-                    //     $cbuBalance,
-                    //     $voucherNo,
-                    //     $voucherNo,
-                    //     $postingDate,
-                    //     "Journal Voucher ({$voucherNo}): Paid-Up Share Capital Contribution"
-                    // ]);
-                }
-            }
-
+            $this->syncShareCapitalForJournalEntry(
+                (string)$voucherNo,
+                $lines,
+                isset($data['member_id']) ? (string)$data['member_id'] : null,
+                (string)$postingDate,
+                (string)$branchId
+            );
 
             $this->audit->recordAuditTrail(
                 'journal_entries',
@@ -461,10 +350,14 @@ class AccountingService
                 'Journal entry posted',
                 'TRANSACTION'
             );
-            $this->db->commit();
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
             return $this->findJournalEntry($id) ?? [];
-        } catch (\Exception $e) {
-            $this->db->rollBack();
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
             throw $e;
         }
     }
@@ -646,7 +539,9 @@ class AccountingService
             $delStmt = $this->db->prepare('DELETE FROM journal_lines WHERE journal_entry_id = ?');
             $delStmt->execute([$existing['id']]);
 
-            $resolvedMemberId = !empty($data['member_id']) ? (string)$data['member_id'] : null;
+            $resolvedMemberId = array_key_exists('member_id', $data)
+                ? (!empty($data['member_id']) ? (string)$data['member_id'] : null)
+                : (!empty($existing['member_id']) ? (string)$existing['member_id'] : null);
             $lineStmt = $this->db->prepare("
                 INSERT INTO journal_lines (
                     id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id
@@ -666,6 +561,14 @@ class AccountingService
                     $subId
                 ]);
             }
+
+            $this->syncShareCapitalForJournalEntry(
+                (string)($existing['voucher_number'] ?? $existing['id']),
+                $normalizedLines,
+                $resolvedMemberId,
+                $postingDate,
+                $branchId
+            );
 
             $this->audit->recordAuditTrail(
                 'journal_entries',
@@ -738,7 +641,6 @@ class AccountingService
 
         return (string) $periodId;
     }
-
     /**
      * Permanently delete a journal entry and all of its lines.
      */
@@ -815,6 +717,7 @@ class AccountingService
             throw $e;
         }
     }
+
 
     /**
      * Reverse a Journal Entry
@@ -2055,5 +1958,272 @@ public function deleteAccountingPeriod(string $id): bool
             }
             throw $e;
         }
+    }
+
+    private function syncShareCapitalForJournalEntry(
+        string $voucherNo,
+        array $lines,
+        ?string $memberId,
+        string $postingDate,
+        ?string $branchId
+    ): void {
+        $contributions = [];
+        $shareCapitalAccounts = [];
+
+        foreach ($lines as $line) {
+            $credit = round((float)($line['credit'] ?? 0), 2);
+            if ($credit <= 0) {
+                continue;
+            }
+
+            $accountId = trim((string)($line['account_id'] ?? ''));
+            if ($accountId === '') {
+                continue;
+            }
+
+            if (!array_key_exists($accountId, $shareCapitalAccounts)) {
+                $shareCapitalAccounts[$accountId] = $this->isShareCapitalAccount($accountId);
+            }
+            if (!$shareCapitalAccounts[$accountId]) {
+                continue;
+            }
+
+            $lineMemberId = $line['subsidiary_id'] ?? null;
+            $targetMemberId = is_scalar($lineMemberId) && trim((string)$lineMemberId) !== ''
+                ? trim((string)$lineMemberId)
+                : trim((string)$memberId);
+            if ($targetMemberId === '') {
+                continue;
+            }
+
+            $contributions[$targetMemberId] = round(
+                ($contributions[$targetMemberId] ?? 0.0) + $credit,
+                2
+            );
+        }
+
+        $generatedReceiptPrefix = 'JSC-' . substr(hash('sha256', $voucherNo), 0, 12) . '-%';
+        $transactionStmt = $this->db->prepare("
+            SELECT *
+            FROM share_capital_transactions
+            WHERE type = 'PAYMENT'
+              AND (receipt_no = :receipt_no OR receipt_no LIKE :generated_receipt_prefix)
+            FOR UPDATE
+        ");
+        $transactionStmt->execute([
+            'receipt_no' => $voucherNo,
+            'generated_receipt_prefix' => $generatedReceiptPrefix,
+        ]);
+        $existingTransactions = $transactionStmt->fetchAll(PDO::FETCH_ASSOC);
+        $existingTransactionsByMember = [];
+
+        foreach ($existingTransactions as $transaction) {
+            $transactionMemberId = (string)$transaction['member_id'];
+            if (!isset($existingTransactionsByMember[$transactionMemberId])) {
+                $existingTransactionsByMember[$transactionMemberId] = $transaction;
+            }
+
+            $accountStmt = $this->db->prepare(
+                'SELECT * FROM share_capital_accounts WHERE id = ? LIMIT 1 FOR UPDATE'
+            );
+            $accountStmt->execute([$transaction['share_account_id']]);
+            $account = $accountStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$account) {
+                throw new \RuntimeException(
+                    'Share capital account not found for journal transaction ' . $transaction['id'] . '.'
+                );
+            }
+
+            $parValue = (float)($account['par_value'] ?? 100);
+            if ($parValue <= 0) {
+                $parValue = 100.0;
+            }
+            $paidShares = max(
+                0,
+                (int)($account['paid_up_shares'] ?? 0) - (int)($transaction['shares'] ?? 0)
+            );
+            $paidAmount = max(
+                0.0,
+                round((float)($account['paid_up_amount'] ?? 0) - (float)($transaction['amount'] ?? 0), 2)
+            );
+            $subscribedShares = max((int)($account['subscribed_shares'] ?? 0), $paidShares);
+            $subscribedAmount = max(
+                (float)($account['subscribed_amount'] ?? 0),
+                $subscribedShares * $parValue
+            );
+
+            $updateAccount = $this->db->prepare("
+                UPDATE share_capital_accounts
+                SET paid_up_shares = ?,
+                    paid_up_amount = ?,
+                    subscribed_shares = ?,
+                    subscribed_amount = ?
+                WHERE id = ?
+            ");
+            $updateAccount->execute([
+                $paidShares,
+                $paidAmount,
+                $subscribedShares,
+                $subscribedAmount,
+                $account['id'],
+            ]);
+        }
+
+        $retainedTransactionIds = [];
+        foreach (array_intersect_key($existingTransactionsByMember, $contributions) as $transaction) {
+            $retainedTransactionIds[(string)$transaction['id']] = true;
+        }
+
+        if ($existingTransactions !== []) {
+            $deleteTransaction = $this->db->prepare(
+                'DELETE FROM share_capital_transactions WHERE id = ?'
+            );
+            foreach ($existingTransactions as $transaction) {
+                if (!isset($retainedTransactionIds[(string)$transaction['id']])) {
+                    $deleteTransaction->execute([$transaction['id']]);
+                }
+            }
+        }
+
+        $insertTransaction = $this->db->prepare("
+            INSERT INTO share_capital_transactions (
+                id, receipt_no, share_account_id, member_id,
+                type, shares, amount, transaction_date, cash_account_id,
+                created_at, branch_id
+            ) VALUES (?, ?, ?, ?, 'PAYMENT', ?, ?, ?, ?, NOW(), ?)
+        ");
+        $updateTransaction = $this->db->prepare("
+            UPDATE share_capital_transactions
+            SET receipt_no = ?,
+                share_account_id = ?,
+                member_id = ?,
+                type = 'PAYMENT',
+                shares = ?,
+                amount = ?,
+                transaction_date = ?,
+                cash_account_id = ?,
+                branch_id = ?
+            WHERE id = ?
+        ");
+
+        foreach ($contributions as $targetMemberId => $amount) {
+            $existingTransaction = $existingTransactionsByMember[$targetMemberId] ?? null;
+            $accountStmt = $existingTransaction
+                ? $this->db->prepare('SELECT * FROM share_capital_accounts WHERE id = ? LIMIT 1 FOR UPDATE')
+                : $this->db->prepare('SELECT * FROM share_capital_accounts WHERE member_id = ? LIMIT 1 FOR UPDATE');
+            $accountStmt->execute([
+                $existingTransaction['share_account_id'] ?? $targetMemberId,
+            ]);
+            $account = $accountStmt->fetch(PDO::FETCH_ASSOC);
+
+            $parValue = (float)($account['par_value'] ?? 100);
+            if ($parValue <= 0) {
+                $parValue = 100.0;
+            }
+            $addedShares = max(1, (int)floor($amount / $parValue));
+
+            if (!$account) {
+                $accountId = 'cbu_' . bin2hex(random_bytes(6));
+                $accountNumber = 'CBU-' . date('Y') . '-' . str_pad(
+                    (string)mt_rand(1, 99999),
+                    5,
+                    '0',
+                    STR_PAD_LEFT
+                );
+                $subscribedShares = max(100, $addedShares);
+                $insertAccount = $this->db->prepare("
+                    INSERT INTO share_capital_accounts (
+                        id, account_number, member_id, branch_id,
+                        subscribed_shares, subscribed_amount, paid_up_shares,
+                        paid_up_amount, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW())
+                ");
+                $insertAccount->execute([
+                    $accountId,
+                    $accountNumber,
+                    $targetMemberId,
+                    $branchId,
+                    $subscribedShares,
+                    $subscribedShares * $parValue,
+                    $addedShares,
+                    $amount,
+                ]);
+            } else {
+                $accountId = (string)$account['id'];
+                $paidShares = (int)($account['paid_up_shares'] ?? 0) + $addedShares;
+                $paidAmount = round((float)($account['paid_up_amount'] ?? 0) + $amount, 2);
+                $subscribedShares = max((int)($account['subscribed_shares'] ?? 0), $paidShares);
+                $updateAccount = $this->db->prepare("
+                    UPDATE share_capital_accounts
+                    SET paid_up_shares = ?,
+                        paid_up_amount = ?,
+                        subscribed_shares = ?,
+                        subscribed_amount = ?
+                    WHERE id = ?
+                ");
+                $updateAccount->execute([
+                    $paidShares,
+                    $paidAmount,
+                    $subscribedShares,
+                    $subscribedShares * $parValue,
+                    $accountId,
+                ]);
+            }
+
+            $transactionId = $existingTransaction['id'] ?? ('sct_' . bin2hex(random_bytes(6)));
+            $receiptNo = count($contributions) === 1
+                ? $voucherNo
+                : 'JSC-' . substr(hash('sha256', $voucherNo), 0, 12)
+                    . '-' . substr(hash('sha256', $targetMemberId), 0, 12);
+
+            $transactionParams = [
+                $receiptNo,
+                $accountId,
+                $targetMemberId,
+                $addedShares,
+                $amount,
+                $postingDate,
+                $existingTransaction['cash_account_id'] ?? null,
+                $branchId,
+            ];
+            if ($existingTransaction) {
+                $updateTransaction->execute([...$transactionParams, $transactionId]);
+            } else {
+                $insertTransaction->execute([
+                    $transactionId,
+                    ...$transactionParams,
+                ]);
+            }
+        }
+    }
+
+    private function isShareCapitalAccount(string $accountId): bool
+    {
+        if (in_array($accountId, ['acc_3110', '3110', 'acc_3120', '3120', 'acc_3010', '3010', 'acc_3100', '3100'], true)) {
+            return true;
+        }
+
+        $statement = $this->db->prepare("
+            SELECT account_code, name, report_group
+            FROM chart_of_accounts
+            WHERE id = ? OR account_code = ?
+            LIMIT 1
+        ");
+        $statement->execute([$accountId, $accountId]);
+        $account = $statement->fetch(PDO::FETCH_ASSOC);
+        if (!$account) {
+            return false;
+        }
+
+        $code = (string)($account['account_code'] ?? '');
+        $name = strtolower((string)($account['name'] ?? ''));
+        $group = strtolower((string)($account['report_group'] ?? ''));
+
+        return str_starts_with($code, '311')
+            || str_starts_with($code, '312')
+            || str_contains($name, 'paid-up')
+            || str_contains($name, 'paid up')
+            || str_contains($name, 'cbu')
+            || str_contains($group, 'paid-up');
     }
 }

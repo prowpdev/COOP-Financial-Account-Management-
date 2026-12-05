@@ -2847,5 +2847,5 @@ public function updateAccount(string $id, array $data): array
         return $fetch->fetch(PDO::FETCH_ASSOC) ?: [];
     }
 
-
+ 
 }

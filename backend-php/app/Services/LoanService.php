@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Services\AmortizationService;
+use App\Services\AccountingService;
 use PDO;
 use App\Core\AuditLogger;
 use App\Core\BranchScope;
@@ -12,9 +13,11 @@ use App\Core\BranchScope;
 class LoanService
 {
     private AuditLogger $audit;
+    private AccountingService $accounting;
     public function __construct(private PDO $db)
     {
         $this->audit = new AuditLogger($this->db);
+        $this->accounting = new AccountingService($this->db);
     }
 
     /**
@@ -838,7 +841,7 @@ public function recordPayment(array $data): array
     $this->db->beginTransaction();
 
     try {
-        $paymentId = $data['id'] ?? ('lp_' . bin2hex(random_bytes(6)));
+        $paymentId = 'lp_' . bin2hex(random_bytes(16));
         $loanId    = $data['loan_id'];
         $amount    = round((float) ($data['amount_paid'] ?? 0), 2);
         $payDate   = $data['payment_date'] ?? date('Y-m-d');
@@ -1097,7 +1100,16 @@ public function recordPayment(array $data): array
             $totalPrincipalPaid,
             $loanId
         ]);
-
+        // 4.5 Create manual Journal
+        $data['payPrincipal'] = $totalPrincipalPaid;
+        $data['payInterest'] = $totalInterestPaid;
+        $data['voucher_type'] = "OR";
+        $data['description'] = $data['description'];
+        $data['transaction_type'] = "payment";
+     
+        $this->loanDisburseAndPayment($data);
+        // print_r($data);
+        // return [];
         // 5. Record audit trail.
         $this->audit->recordAuditTrail(
             'loan_payments',
@@ -2100,6 +2112,7 @@ public function adjustPayment(string $paymentId, array $data): array
      * - cash transaction
      * - GL journal voucher
      */
+    //editing
     public function disburseLoan(array $data): array
     {
         $this->db->beginTransaction();
@@ -2569,6 +2582,16 @@ public function adjustPayment(string $paymentId, array $data): array
 
             /*
             * ============================================================
+            * 10.5 Manual Journal Entry
+            * ============================================================
+            */
+            // get gl accounts from mapping
+            $data['voucher_type'] = "CD";
+            $data['description'] = 'Loan Disbursement - ' . $data['application_no'];
+            $data['transaction_type'] = "disbursement";
+            $this->loanDisburseAndPayment($data);
+            /*
+            * ============================================================
             * 11. AUDIT — LOAN DISBURSEMENT
             * ============================================================
             */
@@ -2650,5 +2673,73 @@ public function adjustPayment(string $paymentId, array $data): array
 
             throw $e;
         }
+    }
+
+    public function loanDisburseAndPayment(array $data):array
+    {
+        $loanProductId = $data['loan_product_id'];
+       
+        $stmt = $this->db->prepare("
+            SELECT *
+            FROM loan_products
+            WHERE id = :loan_product_id
+            LIMIT 1");
+        $stmt->execute([
+            'loan_product_id' => $loanProductId
+        ]);
+        $accountingMapping = $stmt->fetch(PDO::FETCH_ASSOC);
+        $debitAccountId = $accountingMapping['debit_account_id'];
+        $gl_receivable_account_id = $accountingMapping['gl_receivable_account_id'];
+        $interestAccountId = $accountingMapping['gl_interest_income_account_id'];
+
+        if( $data['transaction_type'] === "payment"){
+            
+            $data['lines'] = [
+                [
+                    'account_id' => $debitAccountId,
+                    'debit' => (float) $data['amount'],
+                    'credit' => 0,
+                    'subsidiary_type' => 'Member',
+                    'subsidiary_id' => $data['member_id'],
+                ],    
+                [
+                    'account_id' => $gl_receivable_account_id,
+                    'debit' => 0,
+                    'credit' => (float) $data['payPrincipal'],
+                ],
+                [
+                    'account_id' => $interestAccountId,
+                    'debit' => 0,
+                    'credit' => (float) $data['payInterest'],
+                ],
+                
+            ];
+        }else{
+            $data['lines'] = [
+                [
+                    'account_id' => $gl_receivable_account_id,
+                    'debit' => (float) $data['approved_amount'],
+                    'credit' => 0,
+                ],
+                [
+                    'account_id' => $debitAccountId,
+                    'debit' => 0,
+                    'credit' => (float) $data['approved_amount'],
+                    'subsidiary_type' => 'Cash',
+                    'subsidiary_id' => $data['cash_account_id'],
+                ],
+            ];
+        };
+        $journalEntryData = [
+            'posting_date' => $data['disbursement_date'],
+            'branch_id' => $data['branch_id'],
+            'description' => $data['description'],
+            'member_id' => $data['member_id'],
+            'voucher_type' => $data['voucher_type'],
+            'lines' => $data['lines'],
+            'performed_by' => $data['reviewed_by'],
+        ];
+
+        return $this->accounting->postCreateJournalEntry($journalEntryData);
     }
 }
