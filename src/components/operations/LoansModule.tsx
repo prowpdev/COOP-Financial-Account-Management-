@@ -410,11 +410,15 @@ export const LoansModule: React.FC<LoansModuleProps> = ({
 
     setIsRepaying(true);
     try {
+      // console.log(currentUser);
+      // return;
       const res = await api.repayLoan(selectedLoanForRepay.id, {
         amount: roundedAmount,
         cash_account_id: repayCashAccount || cashAccounts[0]?.id || 'cash_01',
         performed_by: currentUser.name,
-        notes: `Over-the-counter collection by ${currentUser.name}`
+        notes: `Over-the-counter collection by ${currentUser.name}`,
+        loan_product_id: selectedLoanForRepay.loan_product_id,
+        ...selectedLoanForRepay
       });
       setSelectedLoanForRepay(null);
       setNotice(

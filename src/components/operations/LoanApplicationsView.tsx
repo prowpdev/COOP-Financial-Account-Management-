@@ -296,11 +296,13 @@ export const LoanApplicationsView: React.FC<LoanApplicationsViewProps> = ({
     setIsSubmitting(true);
     setFormError(null);
     try {
+    
       const res = await api.originateApprovedLoan({
         application_id: selectedAppForOriginate.id,
         cash_account_id: originateForm.cash_account_id,
         disbursement_date: originateForm.disbursement_date,
-        first_due_date: originateForm.first_due_date
+        first_due_date: originateForm.first_due_date,
+        ...selectedAppForOriginate
       });
 
       if (res.data?.success === false) {
