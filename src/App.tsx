@@ -302,6 +302,22 @@ export default function App() {
     }
   }, [route]);
 
+  // Keep main page content scrolled into view at the top whenever navigating across routes/subpages.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [route]);
+
+  // Close mobile drawer automatically when transitioning up to tablet/desktop breakpoint.
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth >= 768) {
+        setIsMobileSidebarOpen(false);
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   // Synchronize document title and the legacy last-opened-tab preference.
   useEffect(() => {
     try {

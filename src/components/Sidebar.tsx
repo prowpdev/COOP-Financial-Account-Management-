@@ -291,11 +291,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile = false,
   onCloseMobile
 }) => {
+  const effectiveCollapsed = Boolean(isCollapsed && !isOpenMobile);
   const [openGroups, setOpenGroups] = useState<Partial<Record<TabKey, boolean>>>(() => ({
     [activeTab]: true
   }));
   const [openCollapsedFlyout, setOpenCollapsedFlyout] = useState<TabKey | null>(null);
+  const [flyoutCoords, setFlyoutCoords] = useState<{ top: number; left: number } | null>(null);
   const groupRefs = useRef<Partial<Record<TabKey, HTMLDivElement | null>>>({});
+  const navScrollRef = useRef<HTMLDivElement>(null);
 
   const getSubpageConfig = (tabId: TabKey): {
     flyoutTitle: string;
@@ -387,15 +390,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [activeTab]);
 
   useEffect(() => {
+    if (!effectiveCollapsed) {
+      setOpenCollapsedFlyout(null);
+      setFlyoutCoords(null);
+    }
+  }, [effectiveCollapsed]);
+
+  useEffect(() => {
+    if (!isOpenMobile) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && onCloseMobile) {
+        onCloseMobile();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isOpenMobile, onCloseMobile]);
+
+  useEffect(() => {
     if (!openCollapsedFlyout) return;
     const handleClickOutside = (e: MouseEvent) => {
       const container = groupRefs.current[openCollapsedFlyout];
       if (container && !container.contains(e.target as Node)) {
         setOpenCollapsedFlyout(null);
+        setFlyoutCoords(null);
       }
     };
+    const handleEscOrResize = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      setOpenCollapsedFlyout(null);
+      setFlyoutCoords(null);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscOrResize);
+    window.addEventListener('resize', handleEscOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscOrResize);
+      window.removeEventListener('resize', handleEscOrResize);
+    };
   }, [openCollapsedFlyout]);
 
   const isFeatureEnabled = (key: string) => {
@@ -586,25 +624,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isOpenMobile && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 md:hidden transition-opacity"
+          className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[45] md:hidden transition-opacity"
           aria-hidden="true"
         />
       )}
 
       <aside
+        aria-label="Cooperative Modules Navigation"
         className={`
-          fixed md:static inset-y-0 left-0 z-50 md:z-0
-          transition-all duration-300 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0
-          h-full md:min-h-[calc(100vh-4rem)]
-          ${isCollapsed ? 'md:w-20' : 'md:w-64'}
-          w-72 md:w-auto
-          ${isOpenMobile ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'}
+          fixed inset-y-0 left-0 z-50 h-[100dvh]
+          md:sticky md:top-16 md:z-20 md:h-[calc(100dvh-4rem)] md:self-start
+          transition-all duration-300 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 min-h-0
+          w-72 max-w-[85vw] md:max-w-none
+          ${effectiveCollapsed ? 'md:w-20' : 'md:w-64'}
+          ${isOpenMobile ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:transform-none'}
         `}
       >
         {/* Sidebar Header with Collapse / Expand Toggle & Mobile Close */}
-        <div className="p-3 border-b border-slate-800 flex items-center justify-between">
+        <div className="p-3 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-2">
-            {!isCollapsed && (
+            {!effectiveCollapsed && (
               <p className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400">
                 Coop Modules
               </p>
@@ -616,12 +655,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {onToggleCollapse && (
               <button
                 onClick={onToggleCollapse}
-                title={isCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar'}
+                title={effectiveCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar'}
                 className={`hidden md:block p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 transition cursor-pointer ${
-                  isCollapsed ? 'mx-auto' : ''
+                  effectiveCollapsed ? 'mx-auto' : ''
                 }`}
               >
-                {isCollapsed ? (
+                {effectiveCollapsed ? (
                   <ChevronRight className="w-4 h-4 text-emerald-400" />
                 ) : (
                   <ChevronLeft className="w-4 h-4" />
@@ -643,7 +682,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation Items */}
-        <div className="p-2.5 space-y-1 overflow-y-auto flex-1">
+        <div
+          ref={navScrollRef}
+          onScroll={() => {
+            if (openCollapsedFlyout) {
+              setOpenCollapsedFlyout(null);
+              setFlyoutCoords(null);
+            }
+          }}
+          className="p-2.5 space-y-1 overflow-y-auto flex-1 min-h-0 overscroll-contain"
+        >
           {/* Dedicated Member Portal Navigation Entry (Relocated to Sidebar) */}
           {onOpenMemberPortal && (
             <div className="mb-2.5 pb-2 border-b border-slate-800/80">
@@ -653,18 +701,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onOpenMemberPortal();
                   if (onCloseMobile) onCloseMobile();
                 }}
-                title={isCollapsed ? 'Member Portal (Self-Service Dashboard & Passbook)' : undefined}
+                title={effectiveCollapsed ? 'Member Portal (Self-Service Dashboard & Passbook)' : undefined}
                 className={`sidebar-portal-btn w-full flex items-center rounded-xl font-semibold transition cursor-pointer group ${
-                  isCollapsed
+                  effectiveCollapsed
                     ? 'justify-center p-3 bg-emerald-950/50 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-500/40 shadow-sm'
                     : 'justify-between px-3 py-2.5 bg-gradient-to-r from-emerald-950/80 to-teal-950/80 hover:from-emerald-900 hover:to-teal-900 text-emerald-200 border border-emerald-500/40 shadow-sm'
                 }`}
               >
-                <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                <div className={`flex items-center min-w-0 ${effectiveCollapsed ? 'justify-center' : 'space-x-3'}`}>
                   <div className="sidebar-portal-icon-well w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 group-hover:scale-110 transition shrink-0">
                     <UserCircle className="w-4 h-4 text-emerald-300" />
                   </div>
-                  {!isCollapsed && (
+                  {!effectiveCollapsed && (
                     <div className="text-left truncate">
                       <div className="text-sm font-bold text-white group-hover:text-emerald-200 tracking-tight flex items-center space-x-1.5 truncate">
                         <span>Member Portal</span>
@@ -675,7 +723,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                   )}
                 </div>
-                {!isCollapsed && (
+                {!effectiveCollapsed && (
                   <span className="sidebar-portal-badge text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 uppercase tracking-wider shrink-0">
                     Portal
                   </span>
@@ -689,7 +737,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isActive = activeTab === item.id;
             const prevSection = idx > 0 ? visibleItems[idx - 1].section : undefined;
             const showSectionHeader =
-              !isCollapsed &&
+              !effectiveCollapsed &&
               !isSuperAdmin &&
               item.section &&
               item.section !== prevSection;
@@ -721,9 +769,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onSelectTab(item.id);
                           if (onCloseMobile) onCloseMobile();
                         }}
-                        title={isCollapsed ? item.label : undefined}
+                        title={effectiveCollapsed ? item.label : undefined}
                         className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
-                          isCollapsed
+                          effectiveCollapsed
                             ? 'justify-center p-3'
                             : 'justify-between px-3 py-2.5'
                         } ${
@@ -732,11 +780,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
                         }`}
                       >
-                        <div className={`flex items-center truncate ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                        <div className={`flex items-center truncate ${effectiveCollapsed ? 'justify-center' : 'space-x-3'}`}>
                           <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                          {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                          {!effectiveCollapsed && <span className="truncate font-medium">{item.label}</span>}
                         </div>
-                        {!isCollapsed && item.badge && (
+                        {!effectiveCollapsed && item.badge && (
                           <span className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-tight shrink-0 ${
                             isActive ? 'sidebar-badge-active bg-emerald-500/30 text-emerald-200' : 'sidebar-badge bg-slate-800 text-slate-400 border border-slate-700'
                           }`}>
@@ -760,10 +808,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <button
                         id={`nav-${item.id}`}
                         type="button"
-                        aria-expanded={!isCollapsed ? isGroupOpen : isFlyoutOpen}
-                        onClick={() => {
-                          if (isCollapsed && !isOpenMobile) {
-                            setOpenCollapsedFlyout(prev => (prev === item.id ? null : item.id));
+                        aria-expanded={!effectiveCollapsed ? isGroupOpen : isFlyoutOpen}
+                        onClick={(e) => {
+                          if (effectiveCollapsed) {
+                            if (isFlyoutOpen) {
+                              setOpenCollapsedFlyout(null);
+                              setFlyoutCoords(null);
+                            } else {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const estimatedHeight = Math.min(48 + subConfig.subpages.length * 36, window.innerHeight - 88);
+                              const clampedTop = Math.max(72, Math.min(rect.top, window.innerHeight - estimatedHeight - 12));
+                              const clampedLeft = Math.min(rect.right + 8, window.innerWidth - 268);
+                              setFlyoutCoords({ top: clampedTop, left: clampedLeft });
+                              setOpenCollapsedFlyout(item.id);
+                            }
                             if (!isActive) {
                               onSelectTab(item.id);
                             }
@@ -776,9 +834,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             setOpenGroups(prev => ({ ...prev, [item.id]: !prev[item.id] }));
                           }
                         }}
-                        title={isCollapsed ? item.label : undefined}
+                        title={effectiveCollapsed ? item.label : undefined}
                         className={`sidebar-menu-btn w-full flex items-center rounded-xl text-sm font-medium transition cursor-pointer ${
-                          isCollapsed
+                          effectiveCollapsed
                             ? 'justify-center p-3'
                             : 'justify-between px-3 py-2.5'
                         } ${
@@ -787,11 +845,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : 'sidebar-nav-item text-slate-300 hover:bg-slate-800/80 hover:text-white'
                         }`}
                       >
-                        <div className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'space-x-3'}`}>
+                        <div className={`flex items-center min-w-0 ${effectiveCollapsed ? 'justify-center' : 'space-x-3'}`}>
                           <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'sidebar-icon-active text-emerald-400' : 'sidebar-icon text-slate-400'}`} />
-                          {!isCollapsed && <span className="truncate font-medium">{item.label}</span>}
+                          {!effectiveCollapsed && <span className="truncate font-medium">{item.label}</span>}
                         </div>
-                        {!isCollapsed && (
+                        {!effectiveCollapsed && (
                           <div className="flex items-center space-x-1.5 shrink-0 ml-1">
                             {item.badge && (
                               <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-tight ${
@@ -810,7 +868,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </button>
 
                       {/* Expanded Sidebar Dropdown Subpages */}
-                      {!isCollapsed && isGroupOpen && (
+                      {!effectiveCollapsed && isGroupOpen && (
                         <div className="ml-4 pl-2.5 mt-1 border-l border-slate-800 space-y-0.5">
                           {subConfig.subpages.map((sub) => {
                             const SubIcon = sub.icon;
@@ -856,8 +914,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       )}
 
                       {/* Collapsed Sidebar Floating Popover Subpages */}
-                      {isCollapsed && !isOpenMobile && isFlyoutOpen && (
-                        <div className="fixed left-20 z-50 w-64 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5 -mt-10 ml-1">
+                      {effectiveCollapsed && isFlyoutOpen && flyoutCoords && (
+                        <div
+                          style={{ top: `${flyoutCoords.top}px`, left: `${flyoutCoords.left}px` }}
+                          className="fixed z-50 w-64 max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5"
+                        >
                           <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
                             {subConfig.flyoutTitle}
                           </div>
@@ -871,6 +932,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 onClick={() => {
                                   subConfig.onSelectSubpage(sub.id);
                                   setOpenCollapsedFlyout(null);
+                                  setFlyoutCoords(null);
                                 }}
                                 className={`sidebar-menu-btn w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
                                   isSubActive
@@ -903,8 +965,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Footer Info Box */}
-        <div className="mt-auto p-3 border-t border-slate-800">
-          {isCollapsed ? (
+        <div className="mt-auto p-3 border-t border-slate-800 shrink-0">
+          {effectiveCollapsed ? (
             <div className="flex justify-center" title="Zero Code-Change Architecture">
               <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
             </div>
