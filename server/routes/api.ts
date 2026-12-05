@@ -947,7 +947,8 @@ router.post(['/config/loan-products/import-csv', '/loan-products/import-csv'], (
 
         let method = 'Diminishing Balance';
         const mLower = getCol(cells, ['interest_calculation_method', 'calculation_method', 'method']).toLowerCase();
-        if (mLower.includes('flat')) method = 'Flat Rate';
+        if (mLower === 'pmt' || mLower.includes('pmt')) method = 'PMT';
+        else if (mLower.includes('flat')) method = 'Flat Rate';
         else if (mLower.includes('equal') || mLower.includes('amortization')) method = 'Equal Amortization';
         else if (mLower.includes('simple')) method = 'Simple Interest';
 
@@ -1064,7 +1065,7 @@ router.post(['/config/loan-products/import-csv', '/loan-products/import-csv'], (
         max_term_months: maxTerm,
         default_term_months: defTerm,
         annual_interest_rate: rate,
-        interest_calculation_method: item.interest_calculation_method || existing.interest_calculation_method || 'Diminishing Balance',
+        interest_calculation_method: (String(item.interest_calculation_method || '').trim().toLowerCase() === 'pmt' ? 'PMT' : item.interest_calculation_method) || existing.interest_calculation_method || 'Diminishing Balance',
         payment_frequency: item.payment_frequency || existing.payment_frequency || 'Monthly',
         grace_period_days: Math.max(0, parseInt(String(item.grace_period_days || 0), 10) || 0),
         processing_fee_percentage: Math.max(0, Number(item.processing_fee_percentage) || 0),
@@ -1113,7 +1114,7 @@ router.post(['/config/loan-products/import-csv', '/loan-products/import-csv'], (
         max_term_months: maxTerm,
         default_term_months: defTerm,
         annual_interest_rate: rate,
-        interest_calculation_method: item.interest_calculation_method || 'Diminishing Balance',
+        interest_calculation_method: (String(item.interest_calculation_method || '').trim().toLowerCase() === 'pmt' ? 'PMT' : item.interest_calculation_method) || 'Diminishing Balance',
         payment_frequency: item.payment_frequency || 'Monthly',
         grace_period_days: Math.max(0, parseInt(String(item.grace_period_days || 0), 10) || 0),
         processing_fee_percentage: Math.max(0, Number(item.processing_fee_percentage) || 0),
@@ -1281,8 +1282,9 @@ router.post(['/config/loan-products', '/loan-products'], (req: Request, res: Res
     return res.status(400).json({ success: false, error: 'Annual interest rate must be a non-negative percentage' });
   }
 
-  const validMethods = ['Diminishing Balance', 'Flat Rate', 'Equal Amortization', 'Simple Interest'];
-  const calcMethod = interest_calculation_method || 'Diminishing Balance';
+  const validMethods = ['PMT', 'Diminishing Balance', 'Flat Rate', 'Equal Amortization', 'Simple Interest'];
+  const rawMethod = String(interest_calculation_method || 'Diminishing Balance').trim();
+  const calcMethod = rawMethod.toLowerCase() === 'pmt' ? 'PMT' : rawMethod;
   if (!validMethods.includes(calcMethod)) {
     return res.status(400).json({ success: false, error: `Invalid interest calculation method. Must be one of: ${validMethods.join(', ')}` });
   }
@@ -1519,8 +1521,9 @@ router.put(['/config/loan-products/:id', '/loan-products/:id'], (req: Request, r
     return res.status(400).json({ success: false, error: 'Annual interest rate cannot be negative' });
   }
 
-  const validMethods = ['Diminishing Balance', 'Flat Rate', 'Equal Amortization', 'Simple Interest'];
-  const calcMethod = interest_calculation_method || product.interest_calculation_method;
+  const validMethods = ['PMT', 'Diminishing Balance', 'Flat Rate', 'Equal Amortization', 'Simple Interest'];
+  const rawMethod = String(interest_calculation_method || product.interest_calculation_method).trim();
+  const calcMethod = rawMethod.toLowerCase() === 'pmt' ? 'PMT' : rawMethod;
   if (!validMethods.includes(calcMethod)) {
     return res.status(400).json({ success: false, error: `Invalid interest calculation method: ${calcMethod}` });
   }

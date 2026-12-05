@@ -13,7 +13,7 @@ export interface InterestCalculationParams {
   annual_rate: number; // in percent, e.g. 10.0 for 10%
   term_months: number;
   frequency: string; // 'Monthly' | 'Semi-monthly' | 'Weekly' | 'Bi-weekly' | 'Quarterly' | 'Daily'
-  method: string; // 'Diminishing Balance' | 'Flat Rate' | 'Simple Interest' | 'Fixed Interest'
+  method: string; // 'PMT' | 'Diminishing Balance' | 'Flat Rate' | 'Equal Amortization' | 'Simple Interest' | 'Fixed Interest'
   start_date: string; // YYYY-MM-DD
   grace_period_days?: number;
   processing_fee?: number;
@@ -52,6 +52,14 @@ export class InterestCalculationService {
     } = params;
 
     const rateDec = annual_rate / 100;
+    const methodNorm = String(method || '').trim().toLowerCase();
+    const isFlatRate = methodNorm === 'flat rate' || methodNorm === 'flat';
+    const isPmtAmortized =
+      methodNorm === 'pmt' ||
+      methodNorm.startsWith('pmt') ||
+      methodNorm === 'diminishing balance' ||
+      methodNorm === 'equal amortization' ||
+      methodNorm === 'annuity';
     
     // Determine number of payments and periodic rate based on frequency
     let paymentsPerYear = 12;
@@ -107,7 +115,7 @@ export class InterestCalculationService {
     let currentBalance = Number(principal.toFixed(2));
     const baseDate = new Date(start_date || new Date().toISOString().split('T')[0]);
 
-    if (method === 'Flat Rate') {
+    if (isFlatRate) {
       // Total Interest = Principal * (Rate/Year) * (Term in Years)
       const totalInterest = Number((principal * rateDec * (term_months / 12)).toFixed(2));
       const periodicInterest = Number((totalInterest / totalPeriods).toFixed(2));
@@ -132,7 +140,7 @@ export class InterestCalculationService {
           principal_balance: Number(currentBalance.toFixed(2))
         });
       }
-    } else if (method === 'Diminishing Balance') {
+    } else if (isPmtAmortized) {
       // Amortized equal periodic payment formula: PMT = P * r / (1 - (1 + r)^-n)
       let pmt = 0;
       if (periodicRate > 0) {

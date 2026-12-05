@@ -267,8 +267,11 @@ export const LoanCalculator: React.FC<LoanCalculatorProps> = ({
                     onChange={(e) => setInterestMethod(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   >
+                    <option value="PMT">PMT (Equal Periodic Payment)</option>
                     <option value="Diminishing Balance">Diminishing Balance</option>
                     <option value="Flat Rate">Flat Rate</option>
+                    <option value="Equal Amortization">Equal Amortization</option>
+                    <option value="Simple Interest">Simple Interest</option>
                   </select>
                 </div>
                 <div>

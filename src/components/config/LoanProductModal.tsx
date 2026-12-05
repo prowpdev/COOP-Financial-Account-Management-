@@ -750,6 +750,7 @@ export const LoanProductModal: React.FC<LoanProductModalProps> = ({
                     onChange={e => setFormData({ ...formData, interest_calculation_method: e.target.value })}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
+                    <option value="PMT">PMT (Equal Periodic Amortized Payment)</option>
                     <option value="Diminishing Balance">Diminishing Balance (Declining Principal)</option>
                     <option value="Flat Rate">Flat Rate (Fixed Total Interest on Original Principal)</option>
                     <option value="Equal Amortization">Equal Amortization (Fixed Monthly Installment)</option>

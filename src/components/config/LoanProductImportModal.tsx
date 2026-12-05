@@ -366,7 +366,8 @@ export const LoanProductImportModal: React.FC<LoanProductImportModalProps> = ({
       // Normalize Calculation Method
       let method = 'Diminishing Balance';
       const mLower = methodStr.toLowerCase();
-      if (mLower.includes('flat')) method = 'Flat Rate';
+      if (mLower === 'pmt' || mLower.includes('pmt')) method = 'PMT';
+      else if (mLower.includes('flat')) method = 'Flat Rate';
       else if (mLower.includes('equal') || mLower.includes('amortization')) method = 'Equal Amortization';
       else if (mLower.includes('simple')) method = 'Simple Interest';
 

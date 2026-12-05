@@ -74,7 +74,7 @@ const crudFields: Record<SheetKey, CrudField[]> = {
     { key: 'min_amount', label: 'Minimum Amount', type: 'number', initial: 5000 },
     { key: 'max_amount', label: 'Maximum Amount', type: 'number', initial: 500000 },
     { key: 'annual_interest_rate', label: 'Annual Interest Rate (%)', type: 'number', initial: 6 },
-    { key: 'interest_calculation_method', label: 'Calculation Method', type: 'select', initial: 'Diminishing Balance', options: ['Diminishing Balance', 'Flat Rate', 'Equal Amortization'] },
+    { key: 'interest_calculation_method', label: 'Calculation Method', type: 'select', initial: 'Diminishing Balance', options: ['PMT', 'Diminishing Balance', 'Flat Rate', 'Equal Amortization', 'Simple Interest'] },
     { key: 'default_term_months', label: 'Default Term (Months)', type: 'number', initial: 12 },
     { key: 'grace_period_days', label: 'Grace Period (Days)', type: 'number', initial: 0 },
     { key: 'processing_fee_percentage', label: 'Processing Fee (%)', type: 'number', initial: 0 },

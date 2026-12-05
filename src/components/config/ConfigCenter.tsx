@@ -1697,7 +1697,7 @@ function InterestEngineSandbox({ products }: { products: LoanProduct[] }) {
       <div>
         <h2 className="text-lg font-bold text-white">Dynamic Interest Calculation Sandbox</h2>
         <p className="text-xs text-slate-400">
-          Independent InterestCalculationService engine supporting Flat Rate, Diminishing Balance, and Simple Interest across customizable frequencies (Req #6).
+          Independent InterestCalculationService engine supporting PMT (Equal Periodic Payment), Flat Rate, Diminishing Balance, Equal Amortization, and Simple Interest across customizable frequencies (Req #6).
         </p>
       </div>
 
@@ -1738,8 +1738,10 @@ function InterestEngineSandbox({ products }: { products: LoanProduct[] }) {
             onChange={e => setMethod(e.target.value)}
             className="w-full mt-1 bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white cursor-pointer"
           >
+            <option value="PMT">PMT (Equal Periodic Payment)</option>
             <option value="Diminishing Balance">Diminishing Balance</option>
             <option value="Flat Rate">Flat Rate</option>
+            <option value="Equal Amortization">Equal Amortization</option>
             <option value="Simple Interest">Simple Interest</option>
           </select>
         </div>

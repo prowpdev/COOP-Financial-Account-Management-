@@ -419,7 +419,9 @@ class ConfigService
                     'max_term_months' => (int)($item['max_term_months'] ?? 60),
                     'default_term_months' => (int)($item['default_term_months'] ?? 12),
                     'annual_interest_rate' => (float)($item['annual_interest_rate'] ?? 6.0),
-                    'interest_calculation_method' => $item['interest_calculation_method'] ?? 'Diminishing Balance',
+                    'interest_calculation_method' => strtolower(trim((string)($item['interest_calculation_method'] ?? ''))) === 'pmt'
+                        ? 'PMT'
+                        : ($item['interest_calculation_method'] ?? 'Diminishing Balance'),
                     'payment_frequency' => $item['payment_frequency'] ?? 'Monthly',
                     'grace_period_days' => (int)($item['grace_period_days'] ?? 0),
                     'processing_fee_percentage' => (float)($item['processing_fee_percentage'] ?? 0),
