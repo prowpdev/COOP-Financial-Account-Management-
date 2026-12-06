@@ -343,7 +343,7 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Defaults
-  const [defaultBranchId, setDefaultBranchId] = useState<string>(branches[0]?.id || 'branch_tar');
+  const [defaultBranchId, setDefaultBranchId] = useState<string>(currentUser.branch_id || 'branch_tar');
   const [defaultMemberTypeId, setDefaultMemberTypeId] = useState<string>(memberTypes[0]?.id || 'mt_regular');
 
   // Parsed state
@@ -909,9 +909,11 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
                   <label className="text-xs font-semibold text-slate-300 block mb-1.5 flex items-center space-x-1.5">
                     <Building2 className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Default Branch (if unassigned in row)</span>
+                    
                   </label>
                   <select
                     value={defaultBranchId}
+                    disabled
                     onChange={e => setDefaultBranchId(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                   >

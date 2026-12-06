@@ -141,6 +141,7 @@ class AccountingController extends BaseController
     public function storeJournal(): never
     {
         $input = $this->getRequestBody();
+        $input['branch_id'] = $this->getCurrentUserBranchId();
 
         if (empty($input['lines']) || !is_array($input['lines'])) {
             $this->error('Journal voucher lines are required.', 422);

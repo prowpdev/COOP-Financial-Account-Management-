@@ -730,8 +730,8 @@ class AccountingService
 
             $lineSql = "
                 INSERT INTO journal_lines (
-                    id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    id, journal_entry_id, account_id, debit, credit, subsidiary_type, subsidiary_id,branch_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?,?)
             ";
             $lineStmt = $this->db->prepare($lineSql);
 
@@ -743,7 +743,8 @@ class AccountingService
                     (float)($line['debit'] ?? 0),
                     (float)($line['credit'] ?? 0),
                     $line['subsidiary_type'] ?? null,
-                    $line['subsidiary_id'] ?? null
+                    $line['subsidiary_id'] ?? null,
+                    $branchId
                 ]);
             }
             $this->syncShareCapitalForJournalEntry(
@@ -820,7 +821,8 @@ class AccountingService
                 'subsidiary_id'   => $line['subsidiary_id'] ?? null,
             ];
         }
-
+        // print_r($data);
+        // return [];
         if ($totalDebit <= 0 || abs($totalDebit - $totalCredit) >= 0.01) {
             throw new \InvalidArgumentException(sprintf(
                 'Out of balance: Total debits (%.2f) must equal total credits (%.2f).',
@@ -970,14 +972,16 @@ class AccountingService
             ");
 
             foreach ($normalizedLines as $line) {
+                $subType = $line['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
+                $subId = $line['subsidiary_id'] ?: $resolvedMemberId;
                 $lineStmt->execute([
                     'jl_' . bin2hex(random_bytes(6)),
                     $existing['id'],
                     $line['account_id'],
                     $line['debit'],
                     $line['credit'],
-                    $line['subsidiary_type'] ?: null,
-                    $line['subsidiary_id'] ?: null
+                    $subType,
+                    $subId
                 ]);
             }
 
@@ -2121,15 +2125,6 @@ public function deleteAccountingPeriod(string $id): bool
             return str_contains($group, 'paid-up') || str_contains($group, 'share capital');
         };
 
-        $shareAccountMemberById = [];
-        try {
-            foreach ($this->db->query("SELECT id, member_id FROM share_capital_accounts")->fetchAll(PDO::FETCH_ASSOC) as $shareAccount) {
-                $shareAccountMemberById[(string)$shareAccount['id']] = (string)$shareAccount['member_id'];
-            }
-        } catch (\Throwable) {
-            $shareAccountMemberById = [];
-        }
-
         $createdEntries = [];
         $errors = [];
         $skipped = 0;
@@ -2356,8 +2351,8 @@ public function deleteAccountingPeriod(string $id): bool
                 $memberShareCredits = [];
                 foreach ($normalizedLines as $nl) {
                     $jlId = 'jl_' . bin2hex(random_bytes(6));
-                    $subType = $nl['subsidiary_type'] ?: null;
-                    $subId = $nl['subsidiary_id'] ?: null;
+                    $subType = $nl['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
+                    $subId = $nl['subsidiary_id'] ?: $resolvedMemberId;
                     $params = [$jlId, $jvId, $nl['account']['id'], $nl['debit'], $nl['credit'], $subType, $subId];
                     if ($hasBranchOnJl) {
                         $params[] = $branchId;
@@ -2377,13 +2372,7 @@ public function deleteAccountingPeriod(string $id): bool
                     ];
 
                     if ($nl['credit'] > 0 && $isCbuAccount($nl['account'])) {
-                        $subTypeLower = strtolower((string)($nl['subsidiary_type'] ?? ''));
-                        $subId = (string)($nl['subsidiary_id'] ?? '');
-                        $targetMemId = $subTypeLower === 'member' && $subId !== ''
-                            ? $subId
-                            : ($subTypeLower === 'share capital' && $subId !== ''
-                                ? ($shareAccountMemberById[$subId] ?? null)
-                                : ($subTypeLower === '' ? $resolvedMemberId : null));
+                        $targetMemId = ($subType === 'Member' && $subId) ? $subId : $resolvedMemberId;
                         if ($targetMemId) {
                             $memberShareCredits[$targetMemId] = ($memberShareCredits[$targetMemId] ?? 0.0) + $nl['credit'];
                         }
@@ -2486,9 +2475,6 @@ public function deleteAccountingPeriod(string $id): bool
     ): void {
         $contributions = [];
         $shareCapitalAccounts = [];
-        $shareAccountMemberStmt = $this->db->prepare(
-            'SELECT member_id FROM share_capital_accounts WHERE id = ? LIMIT 1'
-        );
 
         foreach ($lines as $line) {
             $credit = round((float)($line['credit'] ?? 0), 2);
@@ -2508,20 +2494,10 @@ public function deleteAccountingPeriod(string $id): bool
                 continue;
             }
 
-            $lineSubsidiaryType = strtolower(trim((string)($line['subsidiary_type'] ?? '')));
-            $lineSubsidiaryId = trim((string)($line['subsidiary_id'] ?? ''));
-            if ($lineSubsidiaryType === 'member' && $lineSubsidiaryId !== '') {
-                $targetMemberId = $lineSubsidiaryId;
-            } elseif ($lineSubsidiaryType === 'share capital' && $lineSubsidiaryId !== '') {
-                $shareAccountMemberStmt->execute([$lineSubsidiaryId]);
-                $targetMemberId = trim((string)($shareAccountMemberStmt->fetchColumn() ?: ''));
-            } elseif ($lineSubsidiaryType === '') {
-                $targetMemberId = $lineSubsidiaryId !== ''
-                    ? $lineSubsidiaryId
-                    : trim((string)$memberId);
-            } else {
-                $targetMemberId = '';
-            }
+            $lineMemberId = $line['subsidiary_id'] ?? null;
+            $targetMemberId = is_scalar($lineMemberId) && trim((string)$lineMemberId) !== ''
+                ? trim((string)$lineMemberId)
+                : trim((string)$memberId);
             if ($targetMemberId === '') {
                 continue;
             }

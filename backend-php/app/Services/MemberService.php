@@ -27,8 +27,66 @@ class MemberService
             throw new \InvalidArgumentException('No members provided.');
         }
 
-        $defaultBranchId = $data['default_branch_id'] ?? $data['branch_id'] ?? null;
+        $defaultBranchId = $data['branch_id'] ?? null;
         $defaultMemberTypeId = $data['default_member_type_id'] ?? null;
+        $customFieldKeys = [];
+        $customFieldStmt = $this->db->query(
+            "SELECT field_key, label, active FROM custom_fields WHERE entity_type = 'Member'"
+        );
+        $activeCustomFieldKeys = [];
+        foreach ($customFieldStmt->fetchAll(PDO::FETCH_ASSOC) as $customField) {
+            $fieldKey = trim((string) ($customField['field_key'] ?? ''));
+            if ($fieldKey === '') {
+                continue;
+            }
+
+            $normalizedFieldKey = $this->normalizeImportFieldName($fieldKey);
+            $customFieldKeys[$normalizedFieldKey] = $fieldKey;
+            $activeCustomFieldKeys[$normalizedFieldKey] = (bool) ($customField['active'] ?? false);
+            $label = trim((string) ($customField['label'] ?? ''));
+            if ($label !== '') {
+                $normalizedLabel = $this->normalizeImportFieldName($label);
+                if (!isset($customFieldKeys[$normalizedLabel])) {
+                    $customFieldKeys[$normalizedLabel] = $fieldKey;
+                }
+            }
+        }
+
+        $customFieldInsertSql = "
+            INSERT INTO custom_fields (
+                id,
+                branch_id,
+                entity_type,
+                field_key,
+                label,
+                field_type,
+                options,
+                is_required,
+                active,
+                display_order
+            ) VALUES (
+                :id,
+                :branch_id,
+                'Member',
+                :field_key,
+                :label,
+                'Text',
+                '[]',
+                0,
+                1,
+                0
+            )
+        ";
+        if ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $customFieldInsertSql = str_replace(
+                'INSERT INTO',
+                'INSERT OR IGNORE INTO',
+                $customFieldInsertSql
+            );
+        } else {
+            $customFieldInsertSql .= ' ON DUPLICATE KEY UPDATE active = 1';
+        }
+        $customFieldInsertStmt = $this->db->prepare($customFieldInsertSql);
 
         $sql = "
             INSERT INTO members (
@@ -79,24 +137,49 @@ class MemberService
                     );
                 }
 
-                $firstName = trim((string) (
-                    $member['first_name']
-                    ?? $member['first_name']
-                    ?? ''
-                ));
+                $normalizedMember = [];
+                foreach ($member as $key => $value) {
+                    $normalizedKey = $this->normalizeImportFieldName((string) $key);
+                    if ($normalizedKey !== '' && !array_key_exists($normalizedKey, $normalizedMember)) {
+                        $normalizedMember[$normalizedKey] = $value;
+                    }
+                }
 
-                $lastName = trim((string) (
-                    $member['last_name']
-                    ?? $member['last_name']
-                    ?? ''
-                ));
-
-                $middleName = trim((string) (
-                    $member['middle_name']
-                    ?? $member['middle_name']
-                    ?? ''
-                ));
-                $memberNo = $data['member_no'] ?? ('MEM-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT));
+                $firstName = trim((string) ($this->findImportValue($normalizedMember, [
+                    'first_name',
+                    'first_name_separate',
+                    'first_name_mi',
+                ]) ?? ''));
+                $lastName = trim((string) ($this->findImportValue($normalizedMember, [
+                    'last_name',
+                    'last_name_separate',
+                    'full_name_last_name',
+                    'surname',
+                    'family_name',
+                ]) ?? ''));
+                $middleName = trim((string) ($this->findImportValue($normalizedMember, [
+                    'middle_name',
+                    'middle_name_separate',
+                    'middle_initial',
+                ]) ?? ''));
+                $memberNoValue = $this->findImportValue($normalizedMember, [
+                    'member_no',
+                    'member_number',
+                    'member_id_number',
+                    'member_id_no',
+                ]);
+                if ($memberNoValue === null && count($members) === 1) {
+                    $memberNoValue = $data['member_no'] ?? null;
+                }
+                $memberNo = trim((string) ($memberNoValue ?? ''));
+                if ($memberNo === '') {
+                    $memberNo = 'MEM-' . date('Y') . '-' . str_pad(
+                        (string) mt_rand(1, 99999),
+                        5,
+                        '0',
+                        STR_PAD_LEFT
+                    );
+                }
     
                 if ($firstName === '' || $lastName === '' || $memberNo === '') {
                     throw new \InvalidArgumentException(
@@ -106,8 +189,10 @@ class MemberService
 
                 $branchId = $defaultBranchId;
 
-                $memberTypeId = $member['member_type_id']
-                    ?? $defaultMemberTypeId;
+                $memberTypeId = $this->findImportValue($normalizedMember, [
+                    'member_type_id',
+                    'member_type',
+                ]) ?? $defaultMemberTypeId;
 
                 if (empty($branchId) || empty($memberTypeId)) {
                     throw new \InvalidArgumentException(
@@ -115,13 +200,22 @@ class MemberService
                     );
                 }
 
-                $gender = $member['gender'] ?? 'Other';
+                $gender = $this->findImportValue($normalizedMember, ['gender']) ?? 'Other';
+                if ($gender === 'M') {
+                    $gender = 'Male';
+                } elseif ($gender === 'F') {
+                    $gender = 'Female';
+                }
 
                 if (!in_array($gender, ['Male', 'Female', 'Other'], true)) {
                     $gender = 'Other';
                 }
 
-                $birthdate = $member['birthdate'] ?? null;
+                $birthdate = $this->findImportValue($normalizedMember, [
+                    'birthdate',
+                    'date_of_birth',
+                    'dob',
+                ]);
                 if (!empty($birthdate)) {
                     $date = date_create($birthdate);
 
@@ -136,16 +230,16 @@ class MemberService
                     );
                 }
 
-                $joinedDate = $member['joined_date']
-                    ?? $member['joined_date']
-                    ?? null;
+                $joinedDate = $this->findImportValue($normalizedMember, [
+                    'joined_date',
+                    'date_joined',
+                ]);
 
                 if (!$this->isValidDate($joinedDate)) {
                     $joinedDate = date('Y-m-d');
                 }
 
-                $status = $member['status']
-                    ?? $member['status']
+                $status = $this->findImportValue($normalizedMember, ['status'])
                     ?? 'Pending Approval';
 
                 $allowedStatuses = [
@@ -164,7 +258,9 @@ class MemberService
                  * Start with the supplied custom fields.
                  * Preserve nested values such as uploaded file metadata.
                  */
-                $customFields = $member['custom_field_values'] ?? [];
+                $customFields = $this->findImportValue($normalizedMember, [
+                    'custom_field_values',
+                ]) ?? [];
 
                 if (is_string($customFields)) {
                     $decoded = json_decode($customFields, true);
@@ -184,47 +280,99 @@ class MemberService
                     );
                 }
 
-                /*
-                 * When custom_field_values is not nested, extract
-                 * additional imported fields without duplicating
-                 * the standard members table columns.
-                 */
-                $standardFields = [
-                    'id',
-                    'member_no',
-                    'branch_id',
-                    'member_type_id',
-                    'first_name',
-                    'last_name',
-                    'middle_name',
-                    'gender',
-                    'birthdate',
-                    'email',
-                    'phone',
-                    'address',
-                    'status',
-                    'joined_date',
-                    'created_at',
-                    'updated_at',
-                    'custom_field_values',
-                ];
-
-                $importAliases = [
-                    'member_id_number',
-                    'first_name_separate',
-                    'last_name_separate',
-                    'middle_name_separate',
-                    'first_name_mi',
-                    'full_name_last_name',
-                ];
+                $standardFields = array_fill_keys(array_map(
+                    fn(string $field): string => $this->normalizeImportFieldName($field),
+                    [
+                        'id',
+                        'member_no',
+                        'member_number',
+                        'member_id_number',
+                        'member_id_no',
+                        'branch_id',
+                        'member_type_id',
+                        'member_type',
+                        'first_name',
+                        'first_name_separate',
+                        'first_name_mi',
+                        'last_name',
+                        'last_name_separate',
+                        'full_name_last_name',
+                        'surname',
+                        'family_name',
+                        'middle_name',
+                        'middle_name_separate',
+                        'middle_initial',
+                        'gender',
+                        'birthdate',
+                        'date_of_birth',
+                        'dob',
+                        'email',
+                        'email_address',
+                        'phone',
+                        'contact_telephone_mobile',
+                        'mobile_number',
+                        'mobile_no',
+                        'mobile_phone',
+                        'contact_number',
+                        'telephone',
+                        'address',
+                        'residential_address',
+                        'status',
+                        'joined_date',
+                        'date_joined',
+                        'created_at',
+                        'updated_at',
+                        'custom_field_values',
+                    ]
+                ), true);
 
                 foreach ($member as $key => $value) {
-                    if (
-                        !in_array($key, $standardFields, true)
-                        && !in_array($key, $importAliases, true)
-                    ) {
-                        $customFields[$key] = $value;
+                    $normalizedKey = $this->normalizeImportFieldName((string) $key);
+                    if ($normalizedKey === '' || isset($standardFields[$normalizedKey])) {
+                        continue;
                     }
+
+                    $customKey = $customFieldKeys[$normalizedKey] ?? (string) $key;
+                    $customFields[$customKey] = $value;
+                }
+
+                $mappedCustomFields = [];
+                foreach ($customFields as $key => $value) {
+                    $normalizedKey = $this->normalizeImportFieldName((string) $key);
+                    $customKey = $customFieldKeys[$normalizedKey]
+                        ?? $this->normalizeImportFieldKey((string) $key);
+                    if ($customKey === '') {
+                        throw new \InvalidArgumentException(
+                            "Custom field key is empty at index {$index}."
+                        );
+                    }
+
+                    $mappedCustomFields[$customKey] = $value;
+                }
+                $customFields = $mappedCustomFields;
+
+                foreach ($customFields as $key => $value) {
+                    $normalizedKey = $this->normalizeImportFieldName((string) $key);
+                    if (!empty($activeCustomFieldKeys[$normalizedKey])) {
+                        continue;
+                    }
+
+                    $fieldKey = $customFieldKeys[$normalizedKey] ?? (string) $key;
+                    $sourceKey = (string) $key;
+                    $label = trim($sourceKey);
+                    if ($label === '' || $label === $fieldKey) {
+                        $label = ucwords(str_replace('_', ' ', $fieldKey));
+                    }
+
+                    $customFieldInsertStmt->execute([
+                        ':id' => 'cf_' . bin2hex(random_bytes(8)),
+                        ':branch_id' => $branchId,
+                        ':field_key' => $fieldKey,
+                        ':label' => $label,
+                    ]);
+
+                    $customFieldKeys[$normalizedKey] = $fieldKey;
+                    $activeCustomFieldKeys[$normalizedKey] = true;
                 }
 
                 $customJson = json_encode(
@@ -236,7 +384,7 @@ class MemberService
                 );
 
                 $stmt->execute([
-                    ':id' => $member['id']
+                    ':id' => $this->findImportValue($normalizedMember, ['id'])
                         ?? 'mem_' . bin2hex(random_bytes(8)),
                     ':member_no' => $memberNo,
                     ':branch_id' => $branchId,
@@ -248,17 +396,26 @@ class MemberService
                         : null,
                     ':gender' => $gender,
                     ':birthdate' => $birthdate,
-                    ':email' => !empty($member['email'])
-                        ? trim((string) $member['email'])
+                    ':email' => !empty($this->findImportValue($normalizedMember, ['email', 'email_address']))
+                        ? trim((string) $this->findImportValue($normalizedMember, ['email', 'email_address']))
                         : null,
                     ':phone' => trim((string) (
-                        $member['contact_telephone_mobile']
-                        ?? $member['phone']
+                        $this->findImportValue($normalizedMember, [
+                            'contact_telephone_mobile',
+                            'phone',
+                            'mobile_number',
+                            'mobile_no',
+                            'mobile_phone',
+                            'contact_number',
+                            'telephone',
+                        ])
                         ?? ''
                     )),
                     ':address' => trim((string) (
-                        $member['residential_address']
-                        ?? $member['address']
+                        $this->findImportValue($normalizedMember, [
+                            'residential_address',
+                            'address',
+                        ])
                         ?? ''
                     )),
                     ':status' => $status,
@@ -287,6 +444,41 @@ class MemberService
                 $e
             );
         }
+    }
+
+    private function normalizeImportFieldName(string $fieldName): string
+    {
+        $fieldName = preg_replace('/^\xEF\xBB\xBF/', '', trim($fieldName))
+            ?? trim($fieldName);
+        return strtolower(preg_replace('/[^a-z0-9]+/i', '', $fieldName) ?? '');
+    }
+
+    private function normalizeImportFieldKey(string $fieldName): string
+    {
+        $fieldName = preg_replace('/^\xEF\xBB\xBF/', '', trim($fieldName))
+            ?? trim($fieldName);
+        $fieldName = preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $fieldName)
+            ?? $fieldName;
+
+        return trim(
+            strtolower(preg_replace('/[^a-z0-9]+/i', '_', $fieldName) ?? ''),
+            '_'
+        );
+    }
+
+    private function findImportValue(array $normalizedMember, array $aliases): mixed
+    {
+        foreach ($aliases as $alias) {
+            $normalizedAlias = $this->normalizeImportFieldName($alias);
+            if (array_key_exists($normalizedAlias, $normalizedMember)) {
+                $value = $normalizedMember[$normalizedAlias];
+                if ($value !== null && (!is_string($value) || trim($value) !== '')) {
+                    return $value;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function isValidDate(mixed $value): bool

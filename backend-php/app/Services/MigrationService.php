@@ -695,8 +695,8 @@ class MigrationService
             if (!$hasCustomFieldValues) {
                 $schemas['journal_entries']['columns'][] = [
                     'name'       => 'custom_field_values',
-                    'type'       => 'longtext',
-                    'definition' => "`custom_field_values` longtext DEFAULT NULL",
+                    'type'       => 'json',
+                    'definition' => "`custom_field_values` json DEFAULT NULL",
                 ];
             }
         }

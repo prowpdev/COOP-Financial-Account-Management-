@@ -257,6 +257,7 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->put('/api/accounting/manual-journal/:id/custom-fields', [AccountingController::class, 'updateJournalCustomFields']);
     $router->delete('/api/accounting/journals/:id', [AccountingController::class, 'deleteJournal']);
     $router->post('/api/accounting/journals/:id/reverse', [AccountingController::class, 'reverseJournal']);
+    $router->delete('/api/accounting/journals/:id', [AccountingController::class, 'deleteJournal']);
 
     $router->get('/api/config/accounting-mappings', [AccountingController::class, 'mappings']);
     $router->post('/api/config/accounting-mappings', [AccountingController::class, 'storeMapping']);

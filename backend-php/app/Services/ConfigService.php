@@ -658,9 +658,10 @@ class ConfigService
 
     private function normalizeCustomFieldRow(array $row): array
     {
+       
         $entityRaw = trim((string)($row['entity_type'] ?? $row['entity'] ?? 'Member'));
         if (strcasecmp($entityRaw, 'journalentry') === 0 || strcasecmp($entityRaw, 'journal_entry') === 0) {
-            $entity = 'JournalEntry';
+            $entity = 'Journals';
         } elseif (strcasecmp($entityRaw, 'loan') === 0) {
             $entity = 'Loan';
         } elseif (strcasecmp($entityRaw, 'user') === 0) {
@@ -712,7 +713,7 @@ class ConfigService
             return 'Member';
         }
         if (strcasecmp($raw, 'journalentry') === 0 || strcasecmp($raw, 'journal_entry') === 0 || strcasecmp($raw, 'journal') === 0) {
-            return 'JournalEntry';
+            return 'Journals';
         }
         if (strcasecmp($raw, 'loan') === 0) {
             return 'Loan';
@@ -750,6 +751,7 @@ class ConfigService
 
     public function saveCustomField(array $data): array
     {
+       
         $id = $data['id'] ?? ('cf_' . bin2hex(random_bytes(4)));
         $label = trim((string)($data['label'] ?? $data['field_label'] ?? ''));
         if ($label === '') {
