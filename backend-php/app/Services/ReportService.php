@@ -2079,6 +2079,14 @@ class ReportService
             } catch (\Throwable) {
                 $loanMap = [];
             }
+            $shareCapitalMap = [];
+            try {
+                foreach ($this->db->query("SELECT id, member_id FROM share_capital_accounts")->fetchAll(PDO::FETCH_ASSOC) as $shareAccount) {
+                    $shareCapitalMap[(string)$shareAccount['id']] = $shareAccount;
+                }
+            } catch (\Throwable) {
+                $shareCapitalMap = [];
+            }
 
             $coaLookup = [];
             foreach ($this->db->query("SELECT id, account_code, name, normal_balance FROM chart_of_accounts")->fetchAll(PDO::FETCH_ASSOC) as $a) {
@@ -2144,10 +2152,10 @@ class ReportService
                 $jDate = substr((string)($je['posting_date'] ?? $je['created_at'] ?? ''), 0, 10);
 
                 foreach ($jeLines as $line) {
-                    $subTypeRaw = trim((string)($line['subsidiary_type'] ?? (!empty($je['member_id']) ? 'Member' : '')));
+                    $subTypeRaw = trim((string)($line['subsidiary_type'] ?? ''));
                     $subIdRaw = !empty($line['subsidiary_id'])
                         ? trim((string)$line['subsidiary_id'])
-                        : ($subTypeRaw === 'Member' && !empty($je['member_id']) ? trim((string)$je['member_id']) : '');
+                        : '';
 
                     if ($subTypeRaw === '' && $subIdRaw === '') continue;
                     if ($subIdRaw === '' && in_array(strtolower($subTypeRaw), ['asset', 'income', 'expense'], true)) continue;
@@ -2159,18 +2167,20 @@ class ReportService
 
                     $resolvedMember = $subTypeLower === 'member'
                         ? ($memberMap[$subIdRaw] ?? null)
-                        : (!empty($je['member_id']) ? ($memberMap[(string)$je['member_id']] ?? null) : null);
+                        : null;
 
                     if ($subTypeLower === 'loan' && !$resolvedMember && isset($loanMap[$subIdRaw])) {
                         $lnRef = $loanMap[$subIdRaw];
                         $resolvedMember = $memberMap[(string)($lnRef['member_id'] ?? '')] ?? null;
                     }
+                    if ($subTypeLower === 'share capital' && isset($shareCapitalMap[$subIdRaw])) {
+                        $resolvedMember = $memberMap[(string)($shareCapitalMap[$subIdRaw]['member_id'] ?? '')] ?? null;
+                    }
 
                     if (!empty($memberId) && $memberId !== 'all') {
                         $lineMatchesMember =
                             ($resolvedMember && ($resolvedMember['id'] ?? '') === $memberId)
-                            || $subIdRaw === $memberId
-                            || (($je['member_id'] ?? '') === $memberId);
+                            || ($subTypeLower === 'member' && $subIdRaw === $memberId);
                         if (!$lineMatchesMember) continue;
                     }
 

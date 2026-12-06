@@ -29,7 +29,7 @@ import { Account, Branch, CustomField, JournalEntry, User, AccountingMapping, Me
 
 const isJournalEntryField = (field: CustomField): boolean => {
   const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
-  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journal';
+  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journals';
 };
 
 const parseFieldOptions = (options: any): string[] => {
@@ -958,10 +958,11 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       account_id: l.account_id,
       debit: Number((Number(l.debit) || 0).toFixed(2)),
       credit: Number((Number(l.credit) || 0).toFixed(2)),
-      subsidiary_type: l.subsidiary_type || undefined,
-      subsidiary_id: l.subsidiary_id || undefined
+      subsidiary_type: jvForm.member_id ? "Member": "gl_subsidiary",
+      subsidiary_id: jvForm.member_id || "gl_subsidiary"
     }));
-
+    // console.log(sanitizedLines)
+    // return
     setIsSubmittingJV(true);
     try {
       const payload = {

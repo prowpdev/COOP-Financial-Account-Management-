@@ -256,6 +256,335 @@ class AccountingService
     }
 
     /**
+     * Compare the active sub-ledgers with their posted general-ledger control accounts.
+     */
+    public function getGLReconciliation(?string $branchId = null): array
+    {
+        $accountStmt = $this->db->query('SELECT id, account_code, name, category, normal_balance FROM chart_of_accounts');
+        $accounts = $accountStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $accountByReference = [];
+        foreach ($accounts as $account) {
+            $id = strtolower((string)($account['id'] ?? ''));
+            $code = strtolower((string)($account['account_code'] ?? ''));
+            foreach ([$id, $code, 'acc_' . $code] as $reference) {
+                if ($reference !== '') {
+                    $accountByReference[$reference] = $account;
+                }
+            }
+            if (str_starts_with($id, 'acc_')) {
+                $accountByReference[substr($id, 4)] = $account;
+            }
+        }
+
+        $linkedAccountIds = [
+            'share_capital' => [],
+            'loans' => [],
+            'savings' => [],
+            'cash_bank' => [],
+        ];
+        foreach ([
+            'share_capital' => ['SELECT accounting_account_id FROM share_capital_settings', 'accounting_account_id'],
+            'loans' => ['SELECT gl_receivable_account_id FROM loan_products', 'gl_receivable_account_id'],
+            'savings' => ['SELECT gl_liability_account_id FROM savings_products', 'gl_liability_account_id'],
+        ] as $module => [$sql, $column]) {
+            $linkedStmt = $this->db->query($sql);
+            foreach ($linkedStmt->fetchAll(PDO::FETCH_ASSOC) as $linked) {
+                if (!empty($linked[$column])) {
+                    $linkedAccountIds[$module][] = (string)$linked[$column];
+                }
+            }
+        }
+
+        $cashSql = 'SELECT id, name, account_number, gl_account_id, current_balance, branch_id, active FROM cash_accounts';
+        $cashParams = [];
+        if ($branchId !== null && $branchId !== '' && $branchId !== 'all') {
+            $cashSql .= ' WHERE branch_id = :branch_id';
+            $cashParams['branch_id'] = $branchId;
+        }
+        $cashSql .= ' ORDER BY name';
+        $cashStmt = $this->db->prepare($cashSql);
+        $cashStmt->execute($cashParams);
+        $cashAccounts = $cashStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($cashAccounts as $cashAccount) {
+            if (!empty($cashAccount['gl_account_id'])) {
+                $linkedAccountIds['cash_bank'][] = (string)$cashAccount['gl_account_id'];
+            }
+        }
+
+        $targetAccountIds = [
+            'share_capital' => [],
+            'loans' => [],
+            'savings' => [],
+            'cash_bank' => [],
+        ];
+        foreach ($accounts as $account) {
+            $id = (string)($account['id'] ?? '');
+            $code = (string)($account['account_code'] ?? '');
+            $name = strtolower((string)($account['name'] ?? ''));
+            $category = strtolower((string)($account['category'] ?? ''));
+
+            if (
+                str_starts_with($code, '311')
+                || $code === '30130'
+                || (str_contains($name, 'share capital')
+                    && !str_contains($name, 'members equity')
+                    && !str_contains($name, 'control'))
+            ) {
+                $targetAccountIds['share_capital'][] = $id;
+            }
+            if (
+                (str_starts_with($code, '12') && $code !== '1200')
+                || (str_contains($name, 'loan')
+                    && str_contains($name, 'receivable')
+                    && !str_contains($name, 'control'))
+            ) {
+                $targetAccountIds['loans'][] = $id;
+            }
+            if (
+                str_starts_with($code, '211')
+                || str_starts_with($code, '212')
+                || (str_contains($name, 'savings') || str_contains($name, 'time deposit'))
+                    && $category === 'liability'
+            ) {
+                $targetAccountIds['savings'][] = $id;
+            }
+            if (
+                str_starts_with($code, '111')
+                || str_starts_with($code, '112')
+                || str_contains($name, 'cash on hand')
+                || str_contains($name, 'cash in bank')
+            ) {
+                $targetAccountIds['cash_bank'][] = $id;
+            }
+        }
+
+        foreach ($linkedAccountIds as $module => $references) {
+            foreach ($references as $reference) {
+                $normalized = strtolower($reference);
+                $account = $accountByReference[$normalized]
+                    ?? $accountByReference[str_starts_with($normalized, 'acc_') ? substr($normalized, 4) : '']
+                    ?? null;
+                $targetAccountIds[$module][] = $account
+                    ? (string)$account['id']
+                    : $reference;
+            }
+            $targetAccountIds[$module] = array_values(array_unique(array_filter(
+                $targetAccountIds[$module],
+                static fn(string $id): bool => $id !== ''
+            )));
+        }
+
+        $glSql = "
+            SELECT jl.account_id, COALESCE(SUM(jl.debit), 0) AS total_debit,
+                   COALESCE(SUM(jl.credit), 0) AS total_credit
+            FROM journal_lines jl
+            INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+            WHERE LOWER(COALESCE(je.status, 'Posted')) = 'posted'
+        ";
+        $glParams = [];
+        if ($branchId !== null && $branchId !== '' && $branchId !== 'all') {
+            $glSql .= ' AND je.branch_id = :branch_id';
+            $glParams['branch_id'] = $branchId;
+        }
+        $glSql .= ' GROUP BY jl.account_id';
+        $glStmt = $this->db->prepare($glSql);
+        $glStmt->execute($glParams);
+        $glBalances = [];
+        foreach ($glStmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
+            $reference = strtolower((string)$line['account_id']);
+            $account = $accountByReference[$reference]
+                ?? $accountByReference[str_starts_with($reference, 'acc_') ? substr($reference, 4) : '']
+                ?? null;
+            $canonicalId = strtolower((string)($account['id'] ?? $line['account_id']));
+            if (!isset($glBalances[$canonicalId])) {
+                $glBalances[$canonicalId] = ['debit' => 0.0, 'credit' => 0.0];
+            }
+            $glBalances[$canonicalId]['debit'] += (float)$line['total_debit'];
+            $glBalances[$canonicalId]['credit'] += (float)$line['total_credit'];
+        }
+
+        $getGlBalance = static function (array $accountIds, string $normalBalance) use ($glBalances): float {
+            $total = 0.0;
+            foreach ($accountIds as $accountId) {
+                $balance = $glBalances[strtolower((string)$accountId)] ?? null;
+                if ($balance) {
+                    $total += $normalBalance === 'Credit'
+                        ? $balance['credit'] - $balance['debit']
+                        : $balance['debit'] - $balance['credit'];
+                }
+            }
+            return round($total, 2);
+        };
+
+        $fetchSubledgerRows = function (string $sql, ?string $branchColumn = null, array $params = []) use ($branchId): array {
+            if ($branchColumn !== null && $branchId !== null && $branchId !== '' && $branchId !== 'all') {
+                $sql .= " AND {$branchColumn} = :branch_id";
+                $params['branch_id'] = $branchId;
+            }
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        };
+
+        $shareSql = "
+            SELECT sc.id, sc.account_number, sc.member_id, sc.branch_id, sc.subscribed_amount,
+                   sc.paid_up_amount, sc.paid_up_shares, sc.status,
+                   m.first_name, m.last_name, m.member_no, m.branch_id AS member_branch_id
+            FROM share_capital_accounts sc
+            LEFT JOIN members m ON m.id = sc.member_id
+            WHERE 1 = 1
+        ";
+        $shareParams = [];
+        if ($branchId !== null && $branchId !== '' && $branchId !== 'all') {
+            $shareSql .= ' AND (sc.branch_id = :share_branch_id OR m.branch_id = :member_branch_id)';
+            $shareParams['share_branch_id'] = $branchId;
+            $shareParams['member_branch_id'] = $branchId;
+        }
+        $shareStmt = $this->db->prepare($shareSql);
+        $shareStmt->execute($shareParams);
+        $shareRows = $shareStmt->fetchAll(PDO::FETCH_ASSOC);
+        $loanRows = $fetchSubledgerRows("
+            SELECT l.id, l.loan_account_no, l.member_id, l.branch_id, l.principal_amount,
+                   l.current_balance, l.status, l.disbursement_date,
+                   m.first_name, m.last_name, m.member_no
+            FROM loans l
+            LEFT JOIN members m ON m.id = l.member_id
+            WHERE (LOWER(l.status) IN ('active', 'approved', 'disbursed', 'released') OR l.current_balance > 0)
+        ", 'l.branch_id');
+        $savingsRows = $fetchSubledgerRows("
+            SELECT sa.id, sa.account_number, sa.member_id, sa.branch_id, sa.balance,
+                   sa.status, sp.name AS product_name,
+                   m.first_name, m.last_name, m.member_no
+            FROM savings_accounts sa
+            LEFT JOIN savings_products sp ON sp.id = sa.savings_product_id
+            LEFT JOIN members m ON m.id = sa.member_id
+            WHERE 1 = 1
+        ", 'sa.branch_id');
+
+        $sumRows = static fn(array $rows, string $key): float => round(array_reduce(
+            $rows,
+            static fn(float $sum, array $row): float => $sum + (float)($row[$key] ?? 0),
+            0.0
+        ), 2);
+        $memberName = static function (array $row, string $fallback): string {
+            $name = trim((string)($row['first_name'] ?? '') . ' ' . (string)($row['last_name'] ?? ''));
+            return $name !== '' ? $name : $fallback;
+        };
+
+        $shareTotal = $sumRows($shareRows, 'paid_up_amount');
+        $loanTotal = $sumRows($loanRows, 'current_balance');
+        $savingsTotal = $sumRows($savingsRows, 'balance');
+        $cashTotal = $sumRows($cashAccounts, 'current_balance');
+
+        $checks = [
+            [
+                'id' => 'chk_share_capital',
+                'name' => 'Share Capital (CBU) Sub-ledger',
+                'control_gl_code' => '3110',
+                'control_gl_name' => 'Paid-Up Share Capital - Common',
+                'normal_balance' => 'Credit',
+                'subledger_balance' => $shareTotal,
+                'gl_balance' => $getGlBalance($targetAccountIds['share_capital'], 'Credit'),
+                'items_count' => count($shareRows),
+                'breakdown' => array_map(static fn(array $row): array => [
+                    'id' => $row['id'],
+                    'account_number' => $row['account_number'],
+                    'member_name' => $memberName($row, 'Member'),
+                    'member_no' => $row['member_no'] ?? '',
+                    'subscribed_amount' => round((float)($row['subscribed_amount'] ?? 0), 2),
+                    'subledger_balance' => round((float)($row['paid_up_amount'] ?? 0), 2),
+                    'shares' => (int)($row['paid_up_shares'] ?? 0),
+                    'status' => $row['status'] ?? 'Active',
+                ], $shareRows),
+            ],
+            [
+                'id' => 'chk_loans',
+                'name' => 'Loans Portfolio Sub-ledger',
+                'control_gl_code' => '1210',
+                'control_gl_name' => 'Loans Receivable - Regular / Agricultural',
+                'normal_balance' => 'Debit',
+                'subledger_balance' => $loanTotal,
+                'gl_balance' => $getGlBalance($targetAccountIds['loans'], 'Debit'),
+                'items_count' => count($loanRows),
+                'breakdown' => array_map(static fn(array $row): array => [
+                    'id' => $row['id'],
+                    'account_number' => $row['loan_account_no'] ?: $row['id'],
+                    'member_name' => $memberName($row, 'Borrower'),
+                    'member_no' => $row['member_no'] ?? '',
+                    'principal_amount' => round((float)($row['principal_amount'] ?? 0), 2),
+                    'subledger_balance' => round((float)($row['current_balance'] ?? 0), 2),
+                    'status' => $row['status'],
+                    'disbursement_date' => $row['disbursement_date'] ?? '-',
+                ], $loanRows),
+            ],
+            [
+                'id' => 'chk_savings',
+                'name' => 'Savings & Time Deposits Sub-ledger',
+                'control_gl_code' => '2110',
+                'control_gl_name' => 'Savings & Time Deposits Payable',
+                'normal_balance' => 'Credit',
+                'subledger_balance' => $savingsTotal,
+                'gl_balance' => $getGlBalance($targetAccountIds['savings'], 'Credit'),
+                'items_count' => count($savingsRows),
+                'breakdown' => array_map(static fn(array $row): array => [
+                    'id' => $row['id'],
+                    'account_number' => $row['account_number'] ?: $row['id'],
+                    'member_name' => $memberName($row, 'Depositor'),
+                    'member_no' => $row['member_no'] ?? '',
+                    'account_type' => $row['product_name'] ?: 'Regular Savings',
+                    'subledger_balance' => round((float)($row['balance'] ?? 0), 2),
+                    'status' => $row['status'] ?? 'Active',
+                ], $savingsRows),
+            ],
+            [
+                'id' => 'chk_cash_bank',
+                'name' => 'Cash Tellers & Bank Accounts',
+                'control_gl_code' => '1110',
+                'control_gl_name' => 'Cash on Hand & Cash in Bank',
+                'normal_balance' => 'Debit',
+                'subledger_balance' => $cashTotal,
+                'gl_balance' => $getGlBalance($targetAccountIds['cash_bank'], 'Debit'),
+                'items_count' => count($cashAccounts),
+                'breakdown' => array_map(static function (array $row) use ($accountByReference): array {
+                    $glReference = strtolower((string)($row['gl_account_id'] ?? ''));
+                    $glAccount = $accountByReference[$glReference]
+                        ?? $accountByReference[str_starts_with($glReference, 'acc_') ? substr($glReference, 4) : '']
+                        ?? null;
+                    return [
+                        'id' => $row['id'],
+                        'name' => $row['name'],
+                        'account_number' => $row['account_number'] ?: $row['id'],
+                        'gl_account_code' => $glAccount['account_code'] ?? preg_replace('/^acc_/', '', (string)($row['gl_account_id'] ?? '1110')),
+                        'subledger_balance' => round((float)($row['current_balance'] ?? 0), 2),
+                    ];
+                }, $cashAccounts),
+            ],
+        ];
+
+        foreach ($checks as &$check) {
+            $check['variance'] = round($check['subledger_balance'] - $check['gl_balance'], 2);
+            $check['is_reconciled'] = abs($check['variance']) < 0.01;
+        }
+        unset($check);
+
+        return [
+            'timestamp' => gmdate('c'),
+            'branch_id' => $branchId ?? 'all',
+            'all_reconciled' => count(array_filter(
+                $checks,
+                static fn(array $check): bool => !$check['is_reconciled']
+            )) === 0,
+            'total_variance_magnitude' => round(array_reduce(
+                $checks,
+                static fn(float $sum, array $check): float => $sum + abs($check['variance']),
+                0.0
+            ), 2),
+            'checks' => $checks,
+        ];
+    }
+
+    /**
      * Find single journal entry
      */
     public function findJournalEntry(string $id): ?array
@@ -641,16 +970,14 @@ class AccountingService
             ");
 
             foreach ($normalizedLines as $line) {
-                $subType = $line['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
-                $subId = $line['subsidiary_id'] ?: $resolvedMemberId;
                 $lineStmt->execute([
                     'jl_' . bin2hex(random_bytes(6)),
                     $existing['id'],
                     $line['account_id'],
                     $line['debit'],
                     $line['credit'],
-                    $subType,
-                    $subId
+                    $line['subsidiary_type'] ?: null,
+                    $line['subsidiary_id'] ?: null
                 ]);
             }
 
@@ -1794,6 +2121,15 @@ public function deleteAccountingPeriod(string $id): bool
             return str_contains($group, 'paid-up') || str_contains($group, 'share capital');
         };
 
+        $shareAccountMemberById = [];
+        try {
+            foreach ($this->db->query("SELECT id, member_id FROM share_capital_accounts")->fetchAll(PDO::FETCH_ASSOC) as $shareAccount) {
+                $shareAccountMemberById[(string)$shareAccount['id']] = (string)$shareAccount['member_id'];
+            }
+        } catch (\Throwable) {
+            $shareAccountMemberById = [];
+        }
+
         $createdEntries = [];
         $errors = [];
         $skipped = 0;
@@ -2020,8 +2356,8 @@ public function deleteAccountingPeriod(string $id): bool
                 $memberShareCredits = [];
                 foreach ($normalizedLines as $nl) {
                     $jlId = 'jl_' . bin2hex(random_bytes(6));
-                    $subType = $nl['subsidiary_type'] ?: ($resolvedMemberId ? 'Member' : null);
-                    $subId = $nl['subsidiary_id'] ?: $resolvedMemberId;
+                    $subType = $nl['subsidiary_type'] ?: null;
+                    $subId = $nl['subsidiary_id'] ?: null;
                     $params = [$jlId, $jvId, $nl['account']['id'], $nl['debit'], $nl['credit'], $subType, $subId];
                     if ($hasBranchOnJl) {
                         $params[] = $branchId;
@@ -2041,7 +2377,13 @@ public function deleteAccountingPeriod(string $id): bool
                     ];
 
                     if ($nl['credit'] > 0 && $isCbuAccount($nl['account'])) {
-                        $targetMemId = ($subType === 'Member' && $subId) ? $subId : $resolvedMemberId;
+                        $subTypeLower = strtolower((string)($nl['subsidiary_type'] ?? ''));
+                        $subId = (string)($nl['subsidiary_id'] ?? '');
+                        $targetMemId = $subTypeLower === 'member' && $subId !== ''
+                            ? $subId
+                            : ($subTypeLower === 'share capital' && $subId !== ''
+                                ? ($shareAccountMemberById[$subId] ?? null)
+                                : ($subTypeLower === '' ? $resolvedMemberId : null));
                         if ($targetMemId) {
                             $memberShareCredits[$targetMemId] = ($memberShareCredits[$targetMemId] ?? 0.0) + $nl['credit'];
                         }
@@ -2144,6 +2486,9 @@ public function deleteAccountingPeriod(string $id): bool
     ): void {
         $contributions = [];
         $shareCapitalAccounts = [];
+        $shareAccountMemberStmt = $this->db->prepare(
+            'SELECT member_id FROM share_capital_accounts WHERE id = ? LIMIT 1'
+        );
 
         foreach ($lines as $line) {
             $credit = round((float)($line['credit'] ?? 0), 2);
@@ -2163,10 +2508,20 @@ public function deleteAccountingPeriod(string $id): bool
                 continue;
             }
 
-            $lineMemberId = $line['subsidiary_id'] ?? null;
-            $targetMemberId = is_scalar($lineMemberId) && trim((string)$lineMemberId) !== ''
-                ? trim((string)$lineMemberId)
-                : trim((string)$memberId);
+            $lineSubsidiaryType = strtolower(trim((string)($line['subsidiary_type'] ?? '')));
+            $lineSubsidiaryId = trim((string)($line['subsidiary_id'] ?? ''));
+            if ($lineSubsidiaryType === 'member' && $lineSubsidiaryId !== '') {
+                $targetMemberId = $lineSubsidiaryId;
+            } elseif ($lineSubsidiaryType === 'share capital' && $lineSubsidiaryId !== '') {
+                $shareAccountMemberStmt->execute([$lineSubsidiaryId]);
+                $targetMemberId = trim((string)($shareAccountMemberStmt->fetchColumn() ?: ''));
+            } elseif ($lineSubsidiaryType === '') {
+                $targetMemberId = $lineSubsidiaryId !== ''
+                    ? $lineSubsidiaryId
+                    : trim((string)$memberId);
+            } else {
+                $targetMemberId = '';
+            }
             if ($targetMemberId === '') {
                 continue;
             }

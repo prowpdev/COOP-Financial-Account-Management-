@@ -103,6 +103,21 @@ class AccountingController extends BaseController
     }
 
     /**
+     * GET /api/accounting/reconciliation
+     */
+    public function reconciliation(): never
+    {
+        $branchId = $this->getCurrentUserBranchId()
+            ?? $this->getQuery('current_user_branch_id')
+            ?? $this->getQuery('branch_id');
+
+        $reconciliation = $this->accounting->getGLReconciliation(
+            is_string($branchId) && $branchId !== 'all' ? $branchId : null
+        );
+        $this->success($reconciliation);
+    }
+
+    /**
      * GET /api/accounting/journals/:id
      */
     public function showJournal(string $id): never

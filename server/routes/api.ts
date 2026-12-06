@@ -3511,6 +3511,16 @@ const MEMBERS_TABLE_COLUMNS = new Set([
   'custom_field_values'
 ]);
 
+const MEMBER_IMPORT_ONLY_COLUMNS = new Set([
+  'branch_name',
+  'branch_code',
+  'member_type_name',
+  'full_name',
+  'initial_share_capital',
+  'initial_savings_deposit',
+  'paid_up_shares'
+]);
+
 const STANDARD_COLUMN_ALIASES: Record<string, string> = {
   member_id: 'member_no',
   member_number: 'member_no',
@@ -3599,6 +3609,14 @@ function normalizeHeaderKey(rawHeader: string): string {
     .replace(/^_|_$/g, '');
 }
 
+function isKnownMemberImportColumn(key: string): boolean {
+  const normalizedKey = normalizeHeaderKey(key);
+  const aliasTarget = STANDARD_COLUMN_ALIASES[normalizedKey];
+  return MEMBERS_TABLE_COLUMNS.has(normalizedKey)
+    || MEMBER_IMPORT_ONLY_COLUMNS.has(normalizedKey)
+    || Boolean(aliasTarget && (MEMBERS_TABLE_COLUMNS.has(aliasTarget) || MEMBER_IMPORT_ONLY_COLUMNS.has(aliasTarget)));
+}
+
 function inferCsvFieldType(values: any[], fieldKey: string): 'Text' | 'Number' | 'Date' | 'Currency' | 'Checkbox' | 'Phone' | 'Email' {
   const keyLower = fieldKey.toLowerCase();
   if (keyLower.includes('phone') || keyLower.includes('mobile') || keyLower.includes('tel')) return 'Phone';
@@ -3627,6 +3645,18 @@ function inferCsvFieldType(values: any[], fieldKey: string): 'Text' | 'Number' |
   return 'Text';
 }
 
+function parseCsvNumericValue(rawValue: string): number | null {
+  const raw = String(rawValue || '').trim();
+  if (!raw) return 0;
+  const isParenthesizedNegative = raw.startsWith('(') && raw.endsWith(')');
+  const withoutParens = isParenthesizedNegative ? raw.slice(1, -1) : raw;
+  const withoutCurrency = withoutParens.replace(/^(?:PHP|₱|\$)\s*/i, '').replace(/\s/g, '');
+  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(withoutCurrency)) return null;
+  const value = Number(withoutCurrency.replace(/,/g, ''));
+  if (!Number.isFinite(value)) return null;
+  return isParenthesizedNegative ? -Math.abs(value) : value;
+}
+
 function formatLabelFromKey(key: string): string {
   return key
     .replace(/[_-]+/g, ' ')
@@ -3637,76 +3667,86 @@ function formatLabelFromKey(key: string): string {
 }
 
 function parseCsvContent(csvText: string): { headers: string[]; rows: Record<string, string>[] } {
-  const lines: string[] = [];
-  let currentLine = '';
-  let insideQuotes = false;
-
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
-
+  const text = csvText.replace(/^\uFEFF/, '');
+  const delimiterCounts = new Map<string, number>([[',', 0], [';', 0], ['\t', 0]]);
+  let inHeaderQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
     if (char === '"') {
-      if (insideQuotes && nextChar === '"') {
-        currentLine += '"';
+      if (inHeaderQuote && text[i + 1] === '"') {
         i++;
       } else {
-        insideQuotes = !insideQuotes;
+        inHeaderQuote = !inHeaderQuote;
       }
-    } else if ((char === '\r' && nextChar === '\n') && !insideQuotes) {
-      lines.push(currentLine);
-      currentLine = '';
-      i++;
-    } else if ((char === '\n' || char === '\r') && !insideQuotes) {
-      lines.push(currentLine);
-      currentLine = '';
-    } else {
-      currentLine += char;
+    } else if (!inHeaderQuote && (char === '\n' || char === '\r')) {
+      break;
+    } else if (!inHeaderQuote && delimiterCounts.has(char)) {
+      delimiterCounts.set(char, (delimiterCounts.get(char) || 0) + 1);
     }
   }
-  if (currentLine.trim()) {
-    lines.push(currentLine);
-  }
+  const delimiter = Array.from(delimiterCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+  const separator = delimiter && delimiter[1] > 0 ? delimiter[0] : ',';
 
-  const validLines = lines.filter(l => l.trim().length > 0);
-  if (validLines.length === 0) return { headers: [], rows: [] };
-
-  const parseRowCells = (line: string): string[] => {
-    const cells: string[] = [];
-    let cell = '';
-    let inQuote = false;
-    let delimiter = ',';
-    if (!line.includes(',') && line.includes(';')) delimiter = ';';
-    else if (!line.includes(',') && line.includes('\t')) delimiter = '\t';
-
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      const next = line[i + 1];
-      if (c === '"') {
-        if (inQuote && next === '"') {
-          cell += '"';
-          i++;
-        } else {
-          inQuote = !inQuote;
-        }
-      } else if (c === delimiter && !inQuote) {
-        cells.push(cell.trim());
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const next = text[i + 1];
+    if (char === '"') {
+      if (inQuotes && next === '"') {
+        cell += '"';
+        i++;
+      } else if (inQuotes) {
+        inQuotes = false;
+      } else if (cell.trim() === '') {
+        inQuotes = true;
         cell = '';
       } else {
-        cell += c;
+        cell += char;
       }
+    } else if (char === separator && !inQuotes) {
+      record.push(cell.trim());
+      cell = '';
+    } else if ((char === '\n' || char === '\r') && !inQuotes) {
+      record.push(cell.trim());
+      if (record.some(value => value !== '')) records.push(record);
+      record = [];
+      cell = '';
+      if (char === '\r' && next === '\n') i++;
+    } else {
+      cell += char;
     }
-    cells.push(cell.trim());
-    return cells;
-  };
+  }
+  if (inQuotes) throw new Error('The CSV contains an unclosed quoted field.');
+  if (cell !== '' || record.length > 0) {
+    record.push(cell.trim());
+    if (record.some(value => value !== '')) records.push(record);
+  }
+  if (records.length === 0) return { headers: [], rows: [] };
 
-  const headers = parseRowCells(validLines[0]).map(h => h.replace(/^"|"$/g, '').trim());
+  const headers = records[0].map(header => header.trim());
+  const normalizedHeaders = headers.map(normalizeHeaderKey);
+  const seenHeaders = new Set<string>();
+  const duplicateHeader = normalizedHeaders.find(header => {
+    if (!header || seenHeaders.has(header)) return true;
+    seenHeaders.add(header);
+    return false;
+  });
+  if (duplicateHeader !== undefined) {
+    throw new Error(`The CSV contains an empty or duplicate column header: "${duplicateHeader}".`);
+  }
+
   const rows: Record<string, string>[] = [];
-
-  for (let i = 1; i < validLines.length; i++) {
-    const values = parseRowCells(validLines[i]);
+  for (let i = 1; i < records.length; i++) {
+    const values = records[i];
+    if (values.length !== headers.length) {
+      throw new Error(`CSV record ${i + 1} has ${values.length} values; expected ${headers.length}.`);
+    }
     const rowObj: Record<string, string> = {};
     headers.forEach((h, idx) => {
-      rowObj[h] = values[idx] !== undefined ? values[idx].replace(/^"|"$/g, '').trim() : '';
+      rowObj[h] = values[idx];
     });
     rows.push(rowObj);
   }
@@ -3751,7 +3791,12 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
     let detectedHeaders: string[] = [];
 
     if (typeof csv_text === 'string' && csv_text.trim()) {
-      const parsed = parseCsvContent(csv_text);
+      let parsed: ReturnType<typeof parseCsvContent>;
+      try {
+        parsed = parseCsvContent(csv_text);
+      } catch (error: any) {
+        return res.status(400).json({ success: false, error: error.message || 'Invalid CSV content.' });
+      }
       detectedHeaders = parsed.headers;
       rows = parsed.rows;
     } else if (Array.isArray(rawMembersInput)) {
@@ -3773,11 +3818,17 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
     const existingMembers = db.getTable('members') || [];
 
     // Map existing custom field keys (entity === 'Member')
-    const existingCustomFieldKeys = new Set(
-      customFields
-        .filter((f: any) => !f.entity || f.entity === 'Member')
-        .map((f: any) => (f.field_name || f.field_key || '').toLowerCase())
-    );
+    const existingCustomFieldKeys = new Set<string>();
+    const existingCustomFieldKeyByNormalized = new Map<string, string>();
+    customFields.forEach((field: any) => {
+      const entity = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
+      if (entity !== 'member') return;
+      const fieldKey = String(field.field_key || field.field_name || '').trim();
+      const normalizedKey = normalizeHeaderKey(fieldKey);
+      if (!normalizedKey) return;
+      existingCustomFieldKeys.add(normalizedKey);
+      existingCustomFieldKeyByNormalized.set(normalizedKey, fieldKey);
+    });
 
     // Identify non-table columns that should be registered in custom_fields
     const newlyCreatedCustomFields: any[] = [];
@@ -3787,7 +3838,7 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
     if (Array.isArray(custom_field_definitions)) {
       for (const def of custom_field_definitions) {
         const normKey = normalizeHeaderKey(def.field_name || def.field_key || def.field_label);
-        if (normKey && !MEMBERS_TABLE_COLUMNS.has(normKey) && !existingCustomFieldKeys.has(normKey)) {
+        if (normKey && !isKnownMemberImportColumn(normKey) && !existingCustomFieldKeys.has(normKey)) {
           if (!customColumnsToRegister.some(c => c.key === normKey)) {
             customColumnsToRegister.push({
               key: normKey,
@@ -3805,11 +3856,7 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       const normKey = normalizeHeaderKey(rawCol);
       if (!normKey) continue;
 
-      // Check if this column maps to standard member columns
-      const aliasTarget = STANDARD_COLUMN_ALIASES[normKey];
-      const isStandardTableCol = MEMBERS_TABLE_COLUMNS.has(normKey) || (aliasTarget && MEMBERS_TABLE_COLUMNS.has(aliasTarget));
-
-      if (!isStandardTableCol) {
+      if (!isKnownMemberImportColumn(normKey)) {
         // This is a column that is NOT in the database table!
         // As requested: "if csv contains database table column that is not in the table, add it on the custom_fields"
         if (!existingCustomFieldKeys.has(normKey) && !customColumnsToRegister.some(c => c.key === normKey)) {
@@ -3823,6 +3870,56 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
           });
         }
       }
+    }
+
+    const nestedCustomSamples = new Map<string, { header: string; values: any[] }>();
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+      const row = rows[rowIndex];
+      const customValuesEntry = Object.entries(row).find(([key]) => normalizeHeaderKey(key) === 'custom_field_values');
+      if (!customValuesEntry) continue;
+
+      let rawCustomValues = customValuesEntry[1];
+      if (rawCustomValues === null || rawCustomValues === undefined) {
+        rawCustomValues = {};
+      } else if (typeof rawCustomValues === 'string') {
+        if (!rawCustomValues.trim()) {
+          rawCustomValues = {};
+        } else {
+          try {
+            rawCustomValues = JSON.parse(rawCustomValues);
+          } catch {
+            return res.status(400).json({
+              success: false,
+              error: `Row ${rowIndex + 1}: custom_field_values must contain a valid JSON object.`
+            });
+          }
+        }
+      }
+      if (!rawCustomValues || typeof rawCustomValues !== 'object' || Array.isArray(rawCustomValues)) {
+        return res.status(400).json({
+          success: false,
+          error: `Row ${rowIndex + 1}: custom_field_values must contain a JSON object.`
+        });
+      }
+      row.custom_field_values = rawCustomValues;
+
+      for (const [key, value] of Object.entries(rawCustomValues)) {
+        const normalizedKey = normalizeHeaderKey(key);
+        if (!normalizedKey || isKnownMemberImportColumn(normalizedKey) || existingCustomFieldKeys.has(normalizedKey)) continue;
+        const current = nestedCustomSamples.get(normalizedKey) || { header: key, values: [] };
+        if (value !== undefined && value !== null && String(value).trim() !== '') current.values.push(value);
+        nestedCustomSamples.set(normalizedKey, current);
+      }
+    }
+
+    for (const [key, sample] of nestedCustomSamples) {
+      if (customColumnsToRegister.some(column => column.key === key)) continue;
+      customColumnsToRegister.push({
+        key,
+        originalHeader: sample.header,
+        type: inferCsvFieldType(sample.values, key),
+        label: formatLabelFromKey(sample.header)
+      });
     }
 
     // Automatically register non-table columns into the 'custom_fields' database table
@@ -3869,9 +3966,9 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
           if (rawRow[k] !== undefined && rawRow[k] !== null && String(rawRow[k]).trim() !== '') {
             return String(rawRow[k]).trim();
           }
-          const lower = k.toLowerCase();
+          const normalized = normalizeHeaderKey(k);
           for (const rowKey of Object.keys(rawRow)) {
-            if (rowKey.toLowerCase() === lower && rawRow[rowKey] !== undefined && rawRow[rowKey] !== null) {
+            if (normalizeHeaderKey(rowKey) === normalized && rawRow[rowKey] !== undefined && rawRow[rowKey] !== null) {
               const val = String(rawRow[rowKey]).trim();
               if (val !== '') return val;
             }
@@ -3897,16 +3994,25 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         warnings.push(`Row ${rowIndex} skipped: Missing both first name and last name.`);
         continue;
       }
-      if (!firstName) firstName = 'Member';
-      if (!lastName) lastName = `Row ${rowIndex}`;
+      if (!firstName || !lastName) {
+        warnings.push(`Row ${rowIndex} skipped: Both first and last names are required.`);
+        continue;
+      }
 
       // Branch resolution
-      const rawBranch = getVal('branch_id', 'branch_name', 'branch_code', 'branch');
+      const branchCandidates = ['branch_id', 'branch_name', 'branch_code', 'branch']
+        .map(key => getVal(key))
+        .filter(Boolean);
       let matchedBranch = branches.find((b: any) =>
-        b.id === rawBranch ||
-        b.code?.toLowerCase() === rawBranch.toLowerCase() ||
-        b.name?.toLowerCase() === rawBranch.toLowerCase()
+        branchCandidates.some(rawBranch =>
+          String(b.id) === rawBranch ||
+          String(b.code || '').toLowerCase() === rawBranch.toLowerCase() ||
+          String(b.name || '').toLowerCase() === rawBranch.toLowerCase()
+        )
       );
+      if (branchCandidates.length > 0 && !matchedBranch) {
+        warnings.push(`Row ${rowIndex}: Branch "${branchCandidates.join(', ')}" was not found; the default branch was used.`);
+      }
       if (!matchedBranch && default_branch_id) {
         matchedBranch = branches.find((b: any) => b.id === default_branch_id);
       }
@@ -3915,12 +4021,19 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       }
 
       // Member Type resolution
-      const rawType = getVal('member_type_id', 'member_type_name', 'membership_type', 'member_type', 'tier');
+      const memberTypeCandidates = ['member_type_id', 'member_type_name', 'membership_type', 'member_type', 'tier']
+        .map(key => getVal(key))
+        .filter(Boolean);
       let matchedType = memberTypes.find((t: any) =>
-        t.id === rawType ||
-        t.code?.toLowerCase() === rawType.toLowerCase() ||
-        t.name?.toLowerCase() === rawType.toLowerCase()
+        memberTypeCandidates.some(rawType =>
+          String(t.id) === rawType ||
+          String(t.code || '').toLowerCase() === rawType.toLowerCase() ||
+          String(t.name || '').toLowerCase() === rawType.toLowerCase()
+        )
       );
+      if (memberTypeCandidates.length > 0 && !matchedType) {
+        warnings.push(`Row ${rowIndex}: Member type "${memberTypeCandidates.join(', ')}" was not found; the default member type was used.`);
+      }
       if (!matchedType && default_member_type_id) {
         matchedType = memberTypes.find((t: any) => t.id === default_member_type_id);
       }
@@ -3932,25 +4045,51 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       let memberNo = getVal('member_no', 'member_id', 'member_number', 'member_code');
       const existingMemberNo = existingMembers.some((m: any) => m.member_no === memberNo);
       if (!memberNo || existingMemberNo) {
+        if (existingMemberNo) {
+          warnings.push(`Row ${rowIndex}: Member number "${memberNo}" already exists; a new number was generated.`);
+        }
         memberNo = NumberingService.getNextNumber('MEM', matchedBranch?.code || 'MAIN');
       }
 
       const gender = getVal('gender', 'sex') || 'Female';
       const birthdate = getVal('birthdate', 'dob', 'date_of_birth', 'birth_date') || '1990-01-01';
       const email = getVal('email', 'email_address') || '';
-      const phone = getVal('phone', 'mobile', 'mobile_no', 'contact_number', 'telephone') || '';
+      const phone = getVal('phone', 'mobile', 'mobile_no', 'contact', 'contact_number', 'contact_no', 'telephone', 'tel_no') || '';
       const address = getVal('address', 'street_address', 'home_address', 'residence') || '';
-      const tinNumber = getVal('tin_number', 'tin', 'tin_no', 'tax_id') || '';
+      const tinNumber = getVal('tin_number', 'tin', 'tin_no', 'tax_identification_number', 'tax_id') || '';
       const notes = getVal('notes', 'remarks', 'member_notes', 'comments') || '';
       const joinedDate = getVal('joined_date', 'date_joined', 'membership_date') || new Date().toISOString().split('T')[0];
-      const status = getVal('status') || 'Active';
+      const rawStatus = getVal('status');
+      const rawActive = getVal('active').toLowerCase();
+      const active = rawStatus
+        ? rawStatus.toLowerCase() === 'active'
+        : !['false', 'no', 'n', '0', 'inactive'].includes(rawActive);
+      const status = rawStatus || (active ? 'Active' : 'Inactive');
       const civilStatus = getVal('civil_status', 'marital_status') || 'Single';
+      const initialSavingsRaw = getVal('initial_savings', 'initial_savings_deposit', 'savings_deposit', 'savings');
+      const initialShareCapitalRaw = getVal('initial_share_capital', 'share_capital', 'cbu', 'paid_up_amount');
+      const paidUpSharesRaw = getVal('paid_up_shares');
+      const initialSavings = parseCsvNumericValue(initialSavingsRaw);
+      const initialShareCapital = parseCsvNumericValue(initialShareCapitalRaw);
+      const paidUpShares = parseCsvNumericValue(paidUpSharesRaw);
+      if (initialSavings === null || initialShareCapital === null || paidUpShares === null ||
+          initialSavings < 0 || initialShareCapital < 0 || paidUpShares < 0) {
+        warnings.push(`Row ${rowIndex} skipped: Savings, share capital, and paid-up shares must be valid non-negative numbers.`);
+        continue;
+      }
 
       // Assemble custom field values:
       // Include any non-table columns from the CSV and explicit custom_field_values
-      const memberCustomValues: Record<string, any> = {
-        ...(typeof rawRow.custom_field_values === 'object' ? rawRow.custom_field_values : {})
-      };
+      const memberCustomValues: Record<string, any> = {};
+      if (rawRow.custom_field_values && typeof rawRow.custom_field_values === 'object' && !Array.isArray(rawRow.custom_field_values)) {
+        Object.entries(rawRow.custom_field_values).forEach(([key, value]) => {
+          const normalizedKey = normalizeHeaderKey(key);
+          if (normalizedKey) {
+            const fieldKey = existingCustomFieldKeyByNormalized.get(normalizedKey) || normalizedKey;
+            memberCustomValues[fieldKey] = value;
+          }
+        });
+      }
 
       if (tinNumber) memberCustomValues.tin_number = tinNumber;
       if (notes) memberCustomValues.notes = notes;
@@ -3958,11 +4097,11 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       for (const [colKey, colVal] of Object.entries(rawRow)) {
         if (colKey === 'custom_field_values') continue;
         const normKey = normalizeHeaderKey(colKey);
-        const aliasTarget = STANDARD_COLUMN_ALIASES[normKey];
-        const isStandard = MEMBERS_TABLE_COLUMNS.has(normKey) || (aliasTarget && MEMBERS_TABLE_COLUMNS.has(aliasTarget));
+        const isStandard = isKnownMemberImportColumn(normKey);
 
         if (!isStandard && colVal !== undefined && colVal !== null && String(colVal).trim() !== '') {
-          memberCustomValues[normKey] = String(colVal).trim();
+          const fieldKey = existingCustomFieldKeyByNormalized.get(normKey) || normKey;
+          memberCustomValues[fieldKey] = String(colVal).trim();
         }
       }
 
@@ -3982,12 +4121,14 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         email,
         phone,
         address,
+        photo_url: getVal('photo_url'),
+        id_photo_url: getVal('id_photo_url'),
         tin_number: tinNumber,
         tin: tinNumber,
         notes,
         status,
         joined_date: joinedDate,
-        active: status.toLowerCase() === 'active',
+        active,
         custom_field_values: memberCustomValues
       };
 
@@ -3997,8 +4138,6 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       // Auto-open regular savings account
       const saSuffix = `${Date.now().toString().slice(-4)}${i}`;
       const saNo = `SA-${currentYear}-${saSuffix}`;
-      const initialSavings = Number(getVal('initial_savings', 'initial_savings_deposit', 'savings_deposit', 'savings') || 0);
-
       db.insert('savings_accounts', {
         id: `sa_${newMember.id}`,
         account_number: saNo,
@@ -4013,8 +4152,8 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
       // Auto-open share capital account
       const scaSuffix = `${Date.now().toString().slice(-4)}${i}`;
       const scaNo = `CBU-${currentYear}-${scaSuffix}`;
-      const initShareCapital = Number(getVal('initial_share_capital', 'share_capital', 'cbu', 'paid_up_amount') || 0);
-      const initShares = Number(getVal('paid_up_shares') || Math.floor(initShareCapital / 100));
+      const initShareCapital = initialShareCapital;
+      const initShares = paidUpSharesRaw ? paidUpShares : Math.floor(initShareCapital / 100);
 
       db.insert('share_capital_accounts', {
         id: `sca_${newMember.id}`,
@@ -6473,8 +6612,8 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
   db.insert('journal_entries', entry);
 
   for (const l of lines) {
-    const subType = l.subsidiary_type || (resolvedMemberId ? 'Member' : null);
-    const subId = l.subsidiary_id || (resolvedMemberId ? resolvedMemberId : null);
+    const subType = l.subsidiary_type || null;
+    const subId = l.subsidiary_id || null;
     db.insert('journal_lines', {
       id: `jl_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
       journal_entry_id: jvId,
@@ -6507,10 +6646,17 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
 
   // Group share capital credits by member (from line subsidiary or header resolvedMemberId)
   const memberShareCredits = new Map<string, number>();
+  const shareAccounts = db.getTable('share_capital_accounts') || [];
   for (const l of lines) {
     const credit = Number(l.credit) || 0;
     if (credit > 0 && isCbuShareCapitalAccount(l.account_id)) {
-      const targetMemId = (l.subsidiary_type === 'Member' && l.subsidiary_id) ? l.subsidiary_id : resolvedMemberId;
+      const targetMemId = l.subsidiary_type === 'Member' && l.subsidiary_id
+        ? l.subsidiary_id
+        : l.subsidiary_type === 'Share Capital' && l.subsidiary_id
+          ? shareAccounts.find((account: any) => account.id === l.subsidiary_id)?.member_id
+          : !l.subsidiary_type
+            ? resolvedMemberId
+            : null;
       if (targetMemId) {
         memberShareCredits.set(targetMemId, (memberShareCredits.get(targetMemId) || 0) + credit);
       }
@@ -6519,7 +6665,6 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
 
   // If member is associated and share capital was credited, push to CBU account and share_capital_transactions
   if (memberShareCredits.size > 0) {
-    const shareAccounts = db.getTable('share_capital_accounts');
     const membersList = db.getTable('members');
 
     for (const [targetMemId, shareCredit] of memberShareCredits.entries()) {
@@ -6806,8 +6951,8 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
   const insertedLines: any[] = [];
   for (let i = 0; i < normalizedLines.length; i++) {
     const l = normalizedLines[i];
-    const subType = l.subsidiary_type || (resolvedMemberId ? 'Member' : null);
-    const subId = l.subsidiary_id || (resolvedMemberId ? resolvedMemberId : null);
+    const subType = l.subsidiary_type || null;
+    const subId = l.subsidiary_id || null;
     const acc = accounts.find((a: any) => a.id === l.account_id);
     const createdLine = {
       id: `jl_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 7)}`,
@@ -7262,10 +7407,11 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     db.insert('journal_entries', entryRecord);
 
     const insertedLines: any[] = [];
+    const shareAccounts = db.getTable('share_capital_accounts') || [];
     for (let li = 0; li < normalizedLines.length; li++) {
       const nl = normalizedLines[li];
-      const subType = nl.subsidiary_type || (resolvedMemberId ? 'Member' : null);
-      const subId = nl.subsidiary_id || (resolvedMemberId ? resolvedMemberId : null);
+      const subType = nl.subsidiary_type || null;
+      const subId = nl.subsidiary_id || null;
       const jlRecord = {
         id: `jl_imp_${Date.now()}_${idx}_${li}_${Math.random().toString(36).substring(2, 6)}`,
         journal_entry_id: jvId,
@@ -7288,8 +7434,15 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     const memberShareCredits = new Map<string, number>();
     for (const nl of normalizedLines) {
       if (nl.credit > 0 && isCbuShareCapitalAccount(nl.account)) {
-        const targetMemId =
-          nl.subsidiary_type === 'Member' && nl.subsidiary_id ? nl.subsidiary_id : resolvedMemberId;
+        const subsidiaryType = String(nl.subsidiary_type || '').toLowerCase();
+        const subsidiaryId = String(nl.subsidiary_id || '');
+        const targetMemId = subsidiaryType === 'member' && subsidiaryId
+          ? subsidiaryId
+          : subsidiaryType === 'share capital' && subsidiaryId
+            ? shareAccounts.find((account: any) => account.id === subsidiaryId)?.member_id
+            : !subsidiaryType
+              ? resolvedMemberId
+              : null;
         if (targetMemId) {
           memberShareCredits.set(targetMemId, (memberShareCredits.get(targetMemId) || 0) + nl.credit);
         }
@@ -7297,7 +7450,6 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     }
 
     if (memberShareCredits.size > 0) {
-      const shareAccounts = db.getTable('share_capital_accounts') || [];
       for (const [targetMemId, shareCredit] of memberShareCredits.entries()) {
         if (shareCredit <= 0) continue;
         const mem = members.find((m: any) => m.id === targetMemId);
@@ -9186,8 +9338,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const branch = branchMap.get(je.branch_id);
 
       jeLines.forEach(line => {
-        const subTypeRaw = String(line.subsidiary_type || (je.member_id ? 'Member' : '')).trim();
-        const subIdRaw = line.subsidiary_id ? String(line.subsidiary_id).trim() : (subTypeRaw === 'Member' && je.member_id ? String(je.member_id) : '');
+        const subTypeRaw = String(line.subsidiary_type || '').trim();
+        const subIdRaw = line.subsidiary_id ? String(line.subsidiary_id).trim() : '';
 
         if (!subTypeRaw && !subIdRaw) return;
         // Skip generic catch-all lines without a concrete subsidiary target when type is purely Asset/Income/Expense
@@ -9200,17 +9352,19 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         let resolvedMember =
           subTypeLower === 'member'
             ? memberMap.get(subIdRaw)
-            : je.member_id
-            ? memberMap.get(je.member_id)
             : undefined;
 
         if (subTypeLower === 'loan' && !resolvedMember) {
           const ln = loanByIdOrNo.get(subIdRaw);
           if (ln) resolvedMember = memberMap.get(ln.member_id);
         }
+        if (subTypeLower === 'share capital') {
+          const shareAccount = shareAccounts.find(account => account.id === subIdRaw);
+          if (shareAccount) resolvedMember = memberMap.get(shareAccount.member_id);
+        }
 
         if (member_id && member_id !== 'all') {
-          const lineMatchesMember = resolvedMember?.id === member_id || subIdRaw === member_id || je.member_id === member_id;
+          const lineMatchesMember = resolvedMember?.id === member_id || (subTypeLower === 'member' && subIdRaw === member_id);
           if (!lineMatchesMember) return;
         }
 

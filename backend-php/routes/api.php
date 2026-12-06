@@ -245,6 +245,7 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
 
 
     $router->get('/api/accounting/journals', [AccountingController::class, 'journals']);
+    $router->get('/api/accounting/reconciliation', [AccountingController::class, 'reconciliation']);
     $router->post('/api/accounting/journals', [AccountingController::class, 'storeJournal']);
     $router->post('/api/accounting/journals/import-csv', [AccountingController::class, 'importJournals']);
     $router->post('/api/accounting/manual-journal', [AccountingController::class, 'manualJournal']);

@@ -61,6 +61,49 @@ const STANDARD_DB_COLUMNS = new Set([
   'custom_field_values'
 ]);
 
+const IMPORT_ONLY_FIELDS = new Set([
+  'branch_name',
+  'branch_code',
+  'member_type_name',
+  'full_name',
+  'initial_share_capital',
+  'initial_savings_deposit',
+  'paid_up_shares'
+]);
+
+const isImportableMemberField = (key: string) =>
+  STANDARD_DB_COLUMNS.has(key) || IMPORT_ONLY_FIELDS.has(key);
+
+const MEMBER_MAPPING_FIELDS = [
+  { key: 'member_no', label: 'Member Number', group: 'Member fields' },
+  { key: 'branch_id', label: 'Branch ID', group: 'Member fields' },
+  { key: 'member_type_id', label: 'Member Type ID', group: 'Member fields' },
+  { key: 'first_name', label: 'First Name', group: 'Member fields' },
+  { key: 'last_name', label: 'Last Name', group: 'Member fields' },
+  { key: 'middle_name', label: 'Middle Name', group: 'Member fields' },
+  { key: 'gender', label: 'Gender', group: 'Member fields' },
+  { key: 'civil_status', label: 'Civil Status', group: 'Member fields' },
+  { key: 'birthdate', label: 'Birthdate', group: 'Member fields' },
+  { key: 'email', label: 'Email', group: 'Member fields' },
+  { key: 'phone', label: 'Phone', group: 'Member fields' },
+  { key: 'tin_number', label: 'TIN Number', group: 'Member fields' },
+  { key: 'address', label: 'Address', group: 'Member fields' },
+  { key: 'notes', label: 'Notes', group: 'Member fields' },
+  { key: 'status', label: 'Status', group: 'Member fields' },
+  { key: 'active', label: 'Active', group: 'Member fields' },
+  { key: 'joined_date', label: 'Joined Date', group: 'Member fields' },
+  { key: 'photo_url', label: 'Photo URL', group: 'Member fields' },
+  { key: 'id_photo_url', label: 'ID Photo URL', group: 'Member fields' },
+  { key: 'branch_name', label: 'Branch Name', group: 'Import fields' },
+  { key: 'branch_code', label: 'Branch Code', group: 'Import fields' },
+  { key: 'member_type_name', label: 'Member Type Name', group: 'Import fields' },
+  { key: 'full_name', label: 'Full Name (split into name fields)', group: 'Import fields' },
+  { key: 'initial_share_capital', label: 'Initial Share Capital', group: 'Import fields' },
+  { key: 'paid_up_shares', label: 'Paid-Up Shares', group: 'Import fields' },
+  { key: 'initial_savings_deposit', label: 'Initial Savings Deposit', group: 'Import fields' },
+  { key: 'custom_field_values', label: 'Custom Values (JSON)', group: 'Import fields' }
+];
+
 // Map alias headers to standard columns
 const ALIAS_MAP: Record<string, string> = {
   member_id: 'member_no',
@@ -141,6 +184,9 @@ const ALIAS_MAP: Record<string, string> = {
   savings: 'initial_savings_deposit'
 };
 
+const isImportableColumnKey = (key: string) =>
+  isImportableMemberField(key) || Boolean(ALIAS_MAP[key] && isImportableMemberField(ALIAS_MAP[key]));
+
 function normalizeKey(str: string): string {
   return (str || '')
     .trim()
@@ -159,77 +205,109 @@ function formatKeyToLabel(key: string): string {
     .join(' ');
 }
 
+function inferCustomFieldType(
+  key: string,
+  values: string[]
+): ColumnMapping['fieldType'] {
+  const keyLower = key.toLowerCase();
+  if (keyLower.includes('phone') || keyLower.includes('mobile') || keyLower.includes('tel')) return 'Phone';
+  if (keyLower.includes('email') || keyLower.includes('mail')) return 'Email';
+  if (keyLower.includes('amount') || keyLower.includes('income') || keyLower.includes('salary') || keyLower.includes('fee') || keyLower.includes('cost') || keyLower.includes('price')) return 'Currency';
+  if (keyLower.includes('date') || keyLower.includes('dob')) return 'Date';
+
+  const nonEmptyValues = values.filter(value => value.trim() !== '');
+  if (nonEmptyValues.length === 0) return 'Text';
+  if (nonEmptyValues.every(value => {
+    const numericValue = value.trim().replace(/^(?:PHP|₱|\$)\s*/i, '').replace(/[,\s]/g, '');
+    return numericValue !== '' && Number.isFinite(Number(numericValue));
+  })) return 'Number';
+  if (nonEmptyValues.every(value => /^\d{4}-\d{2}-\d{2}$/.test(value.trim()))) return 'Date';
+  if (nonEmptyValues.every(value => ['true', 'false', 'yes', 'no', '1', '0', 'y', 'n'].includes(value.trim().toLowerCase()))) return 'Checkbox';
+  return 'Text';
+}
+
 function parseCsv(csvText: string): { headers: string[]; rows: Record<string, string>[] } {
-  const lines: string[] = [];
-  let currentLine = '';
-  let insideQuotes = false;
-
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
-
+  const text = csvText.replace(/^\uFEFF/, '');
+  const delimiterCounts = new Map<string, number>([[',', 0], [';', 0], ['\t', 0]]);
+  let inHeaderQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
     if (char === '"') {
-      if (insideQuotes && nextChar === '"') {
-        currentLine += '"';
+      if (inHeaderQuote && text[i + 1] === '"') {
         i++;
       } else {
-        insideQuotes = !insideQuotes;
+        inHeaderQuote = !inHeaderQuote;
       }
-    } else if ((char === '\r' && nextChar === '\n') && !insideQuotes) {
-      lines.push(currentLine);
-      currentLine = '';
-      i++;
-    } else if ((char === '\n' || char === '\r') && !insideQuotes) {
-      lines.push(currentLine);
-      currentLine = '';
-    } else {
-      currentLine += char;
+    } else if (!inHeaderQuote && (char === '\n' || char === '\r')) {
+      break;
+    } else if (!inHeaderQuote && delimiterCounts.has(char)) {
+      delimiterCounts.set(char, (delimiterCounts.get(char) || 0) + 1);
     }
   }
-  if (currentLine.trim()) {
-    lines.push(currentLine);
-  }
+  const delimiter = Array.from(delimiterCounts.entries())
+    .sort((a, b) => b[1] - a[1])[0];
+  const separator = delimiter && delimiter[1] > 0 ? delimiter[0] : ',';
 
-  const validLines = lines.filter(l => l.trim().length > 0);
-  if (validLines.length === 0) return { headers: [], rows: [] };
-
-  const parseRowCells = (line: string): string[] => {
-    const cells: string[] = [];
-    let cell = '';
-    let inQuote = false;
-    let delimiter = ',';
-    if (!line.includes(',') && line.includes(';')) delimiter = ';';
-    else if (!line.includes(',') && line.includes('\t')) delimiter = '\t';
-
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      const next = line[i + 1];
-      if (c === '"') {
-        if (inQuote && next === '"') {
-          cell += '"';
-          i++;
-        } else {
-          inQuote = !inQuote;
-        }
-      } else if (c === delimiter && !inQuote) {
-        cells.push(cell.trim());
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const next = text[i + 1];
+    if (char === '"') {
+      if (inQuotes && next === '"') {
+        cell += '"';
+        i++;
+      } else if (inQuotes) {
+        inQuotes = false;
+      } else if (cell.trim() === '') {
+        inQuotes = true;
         cell = '';
       } else {
-        cell += c;
+        cell += char;
       }
+    } else if (char === separator && !inQuotes) {
+      record.push(cell.trim());
+      cell = '';
+    } else if ((char === '\n' || char === '\r') && !inQuotes) {
+      record.push(cell.trim());
+      if (record.some(value => value !== '')) records.push(record);
+      record = [];
+      cell = '';
+      if (char === '\r' && next === '\n') i++;
+    } else {
+      cell += char;
     }
-    cells.push(cell.trim());
-    return cells;
-  };
+  }
+  if (inQuotes) throw new Error('The CSV contains an unclosed quoted field.');
+  if (cell !== '' || record.length > 0) {
+    record.push(cell.trim());
+    if (record.some(value => value !== '')) records.push(record);
+  }
+  if (records.length === 0) return { headers: [], rows: [] };
 
-  const headers = parseRowCells(validLines[0]).map(h => h.replace(/^"|"$/g, '').trim());
+  const headers = records[0].map(header => header.trim());
+  const normalizedHeaders = headers.map(normalizeKey);
+  const seenHeaders = new Set<string>();
+  const duplicateHeader = normalizedHeaders.find(header => {
+    if (!header || seenHeaders.has(header)) return true;
+    seenHeaders.add(header);
+    return false;
+  });
+  if (duplicateHeader !== undefined) {
+    throw new Error(`The CSV contains an empty or duplicate column header: "${duplicateHeader}".`);
+  }
+
   const rows: Record<string, string>[] = [];
-
-  for (let i = 1; i < validLines.length; i++) {
-    const values = parseRowCells(validLines[i]);
+  for (let i = 1; i < records.length; i++) {
+    const values = records[i];
+    if (values.length !== headers.length) {
+      throw new Error(`CSV record ${i + 1} has ${values.length} values; expected ${headers.length}.`);
+    }
     const rowObj: Record<string, string> = {};
     headers.forEach((h, idx) => {
-      rowObj[h] = values[idx] !== undefined ? values[idx].replace(/^"|"$/g, '').trim() : '';
+      rowObj[h] = values[idx];
     });
     rows.push(rowObj);
   }
@@ -286,15 +364,79 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
   const existingCustomMap = useMemo(() => {
     const map = new Map<string, CustomField>();
     customFields
-      .filter(f => !f.entity || f.entity === 'Member')
+      .filter(f => (!f.entity && !f.entity_type) || String(f.entity || f.entity_type).trim().toLowerCase() === 'member')
       .forEach(f => {
-        const key = (f.field_name || f.field_key || '').toLowerCase();
+        const key = normalizeKey(f.field_key || f.field_name || '');
         if (key) map.set(key, f);
       });
     return map;
   }, [customFields]);
 
   if (!isOpen) return null;
+
+  const getNewCustomFieldKey = (mapping: ColumnMapping, index: number) => {
+    const baseKey = mapping.normalizedKey;
+    const usedKeys = new Set(existingCustomMap.keys());
+    columnMappings.forEach((current, currentIndex) => {
+      if (currentIndex !== index && current.targetCategory === 'new_custom') {
+        usedKeys.add(current.targetField);
+      }
+    });
+
+    let candidate = baseKey;
+    if (isImportableColumnKey(candidate) || usedKeys.has(candidate)) candidate = `${baseKey}_custom`;
+    let suffix = 2;
+    while (usedKeys.has(candidate)) {
+      candidate = `${baseKey}_custom_${suffix}`;
+      suffix++;
+    }
+    return candidate;
+  };
+
+  const getMappingSelectionValue = (mapping: ColumnMapping) => {
+    if (mapping.targetCategory === 'skip') return 'skip:';
+    const targetField = mapping.targetCategory === 'existing_custom'
+      ? normalizeKey(mapping.targetField)
+      : mapping.targetField;
+    return `${mapping.targetCategory}:${targetField}`;
+  };
+
+  const handleMappingTargetChange = (index: number, value: string) => {
+    const separatorIndex = value.indexOf(':');
+    const category = value.slice(0, separatorIndex) as ColumnMapping['targetCategory'];
+    const selectedField = value.slice(separatorIndex + 1);
+    setErrorMsg(null);
+    setColumnMappings(prev => prev.map((mapping, mappingIndex) => {
+      if (mappingIndex !== index) return mapping;
+      if (category === 'standard') {
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField: selectedField,
+          fieldLabel: formatKeyToLabel(selectedField)
+        };
+      }
+      if (category === 'existing_custom') {
+        const field = existingCustomMap.get(selectedField);
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField: field?.field_key || field?.field_name || selectedField,
+          fieldLabel: field?.field_label || field?.label || formatKeyToLabel(selectedField),
+          fieldType: (field?.field_type as ColumnMapping['fieldType']) || 'Text'
+        };
+      }
+      if (category === 'new_custom') {
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField: selectedField,
+          fieldLabel: mapping.fieldLabel || formatKeyToLabel(mapping.normalizedKey)
+        };
+      }
+      return { ...mapping, targetCategory: 'skip', targetField: '' };
+    }));
+  };
 
   // Process CSV text into headers, rows, and auto-detect mappings
   const handleProcessCsvText = (text: string, fName?: string) => {
@@ -314,9 +456,9 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
       const mappings: ColumnMapping[] = headers.map(header => {
         const normKey = normalizeKey(header);
         const alias = ALIAS_MAP[normKey];
-        const isStandard = STANDARD_DB_COLUMNS.has(normKey) || (alias && STANDARD_DB_COLUMNS.has(alias));
+        const isStandard = isImportableMemberField(normKey) || (alias && isImportableMemberField(alias));
 
-        const sample = rows[0]?.[header] || rows[1]?.[header] || '';
+        const sample = rows.map(row => row[header]).find(value => value.trim() !== '') || '';
 
         // Check if existing custom field in DB
         const existingCf = existingCustomMap.get(normKey);
@@ -337,29 +479,19 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
             rawHeader: header,
             normalizedKey: normKey,
             targetCategory: 'existing_custom',
-            targetField: existingCf.field_name || normKey,
-            fieldLabel: existingCf.field_label || formatKeyToLabel(normKey),
+            targetField: existingCf.field_key || existingCf.field_name || normKey,
+            fieldLabel: existingCf.field_label || existingCf.label || formatKeyToLabel(normKey),
             fieldType: (existingCf.field_type as any) || 'Text',
             sampleValue: sample
           };
         } else {
-          // It is NOT in the database table 'members' and not an existing custom field!
-          // As requested: "if csv contains database table column that is not in the table, add it on the custom_fields"
-          let inferredType: 'Text' | 'Number' | 'Date' | 'Currency' | 'Checkbox' | 'Phone' | 'Email' = 'Text';
-          const keyLower = normKey.toLowerCase();
-          if (keyLower.includes('phone') || keyLower.includes('mobile')) inferredType = 'Phone';
-          else if (keyLower.includes('email') || keyLower.includes('mail')) inferredType = 'Email';
-          else if (keyLower.includes('income') || keyLower.includes('amount') || keyLower.includes('salary') || keyLower.includes('fee')) inferredType = 'Currency';
-          else if (keyLower.includes('date') || keyLower.includes('dob')) inferredType = 'Date';
-          else if (sample && !isNaN(Number(sample.replace(/,/g, '')))) inferredType = 'Number';
-
           return {
             rawHeader: header,
             normalizedKey: normKey,
             targetCategory: 'new_custom',
             targetField: normKey,
             fieldLabel: formatKeyToLabel(header),
-            fieldType: inferredType,
+            fieldType: inferCustomFieldType(normKey, rows.map(row => row[header])),
             sampleValue: sample
           };
         }
@@ -465,18 +597,26 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
 
   // Perform Final Import
   const handleExecuteImport = async () => {
+    const mappedTargets = new Set<string>();
+    const duplicateTarget = columnMappings.find(mapping => {
+      if (mapping.targetCategory !== 'standard' && mapping.targetCategory !== 'existing_custom') return false;
+      const targetField = mapping.targetCategory === 'existing_custom'
+        ? normalizeKey(mapping.targetField)
+        : mapping.targetField;
+      const target = `${mapping.targetCategory}:${targetField}`;
+      if (mappedTargets.has(target)) return true;
+      mappedTargets.add(target);
+      return false;
+    });
+    if (duplicateTarget) {
+      setErrorMsg(`More than one CSV column maps to "${duplicateTarget.targetField}". Remap or skip the duplicate column before importing.`);
+      setStep(2);
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      // Build custom field definitions to register for newly discovered columns
-      const customDefs = columnMappings
-        .filter(m => m.targetCategory === 'new_custom')
-        .map(m => ({
-          field_name: m.normalizedKey,
-          field_label: m.fieldLabel || formatKeyToLabel(m.normalizedKey),
-          field_type: m.fieldType || 'Text'
-        }));
-
       // Transform rows according to column mappings
       const preparedMembers = parsedRows.map(row => {
         const memObj: Record<string, any> = {
@@ -485,24 +625,64 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
 
         columnMappings.forEach(mapping => {
           if (mapping.targetCategory === 'skip') return;
-          const val = row[mapping.rawHeader] || '';
+          const val = row[mapping.rawHeader] ?? '';
 
           if (mapping.targetCategory === 'standard') {
-            memObj[mapping.targetField] = val;
+            if (mapping.targetField === 'custom_field_values') {
+              if (!val.trim()) return;
+              let parsedValues: unknown;
+              try {
+                parsedValues = JSON.parse(val);
+              } catch {
+                throw new Error('The custom_field_values column must contain a valid JSON object.');
+              }
+              if (!parsedValues || typeof parsedValues !== 'object' || Array.isArray(parsedValues)) {
+                throw new Error('The custom_field_values column must contain a JSON object.');
+              }
+              Object.entries(parsedValues as Record<string, unknown>).forEach(([key, value]) => {
+                const normalizedKey = normalizeKey(key);
+                if (normalizedKey) memObj.custom_field_values[normalizedKey] = value;
+              });
+            } else if (val !== '') {
+              memObj[mapping.targetField] = val;
+            }
           } else {
-            // Both existing_custom and new_custom are placed into custom_field_values
-            memObj.custom_field_values[mapping.normalizedKey] = val;
-            // Also store under target field key
-            memObj[mapping.normalizedKey] = val;
+            const customKey = mapping.targetCategory === 'existing_custom'
+              ? mapping.targetField
+              : normalizeKey(mapping.targetField || mapping.normalizedKey);
+            if (customKey && val !== '') memObj.custom_field_values[customKey] = val;
           }
         });
 
         return memObj;
       });
 
+      const customDefsByKey = new Map<string, { field_name: string; field_label: string; field_type: string }>();
+      columnMappings
+        .filter(m => m.targetCategory === 'new_custom')
+        .forEach(mapping => {
+          const fieldKey = normalizeKey(mapping.targetField || mapping.normalizedKey);
+          customDefsByKey.set(fieldKey, {
+            field_name: fieldKey,
+            field_label: mapping.fieldLabel || formatKeyToLabel(fieldKey),
+            field_type: mapping.fieldType || 'Text'
+          });
+        });
+      preparedMembers.forEach(member => {
+        Object.entries(member.custom_field_values).forEach(([key, value]) => {
+          const normalizedKey = normalizeKey(key);
+          if (!normalizedKey || isImportableColumnKey(normalizedKey) || existingCustomMap.has(normalizedKey) || customDefsByKey.has(normalizedKey)) return;
+          customDefsByKey.set(normalizedKey, {
+            field_name: normalizedKey,
+            field_label: formatKeyToLabel(normalizedKey),
+            field_type: typeof value === 'number' ? 'Number' : 'Text'
+          });
+        });
+      });
+
       const res = await api.importMembersCsv({
         members: preparedMembers,
-        custom_field_definitions: customDefs,
+        custom_field_definitions: Array.from(customDefsByKey.values()),
         default_branch_id: defaultBranchId,
         default_member_type_id: defaultMemberTypeId,
         performed_by: currentUser.name || 'Admin'
@@ -532,6 +712,14 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
   const newCustomFieldsCount = columnMappings.filter(m => m.targetCategory === 'new_custom').length;
   const existingCustomFieldsCount = columnMappings.filter(m => m.targetCategory === 'existing_custom').length;
   const standardColsCount = columnMappings.filter(m => m.targetCategory === 'standard').length;
+  const getMappedValue = (row: Record<string, string>, targetFields: string[]) => {
+    for (const targetField of targetFields) {
+      const mapping = columnMappings.find(m => m.targetCategory === 'standard' && m.targetField === targetField);
+      const value = mapping ? (row[mapping.rawHeader] ?? '').trim() : '';
+      if (value) return value;
+    }
+    return '';
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
@@ -763,7 +951,7 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between">
                   <div>
-                    <span className="text-[11px] text-slate-400 font-semibold block">Standard DB Columns</span>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Available Member / Import Fields</span>
                     <span className="text-lg font-bold text-white">{standardColsCount} columns</span>
                   </div>
                   <div className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center text-slate-300">
@@ -822,29 +1010,40 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
                             {m.sampleValue ? `"${m.sampleValue}"` : <span className="text-slate-600 italic">Empty</span>}
                           </td>
                           <td className="py-2.5 px-4">
-                            {m.targetCategory === 'standard' && (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 font-medium text-[11px] border border-slate-700">
-                                <Check className="w-3 h-3 text-emerald-400" />
-                                <span>Table: {m.targetField}</span>
-                              </span>
-                            )}
-                            {m.targetCategory === 'existing_custom' && (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 font-medium text-[11px] border border-emerald-500/20">
-                                <Tag className="w-3 h-3 text-emerald-400" />
-                                <span>Existing Custom Field</span>
-                              </span>
-                            )}
-                            {m.targetCategory === 'new_custom' && (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md bg-amber-500/10 text-amber-300 font-bold text-[11px] border border-amber-500/30">
-                                <Sparkles className="w-3 h-3 text-amber-400" />
-                                <span>✨ Auto-Add to Custom Fields</span>
-                              </span>
-                            )}
-                            {m.targetCategory === 'skip' && (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-500 font-medium text-[11px]">
-                                <span>Skip / Ignore</span>
-                              </span>
-                            )}
+                            <select
+                              aria-label={`Map CSV column ${m.rawHeader}`}
+                              value={getMappingSelectionValue(m)}
+                              onChange={e => handleMappingTargetChange(idx, e.target.value)}
+                              className="max-w-[260px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                            >
+                              <option value="skip:">Skip / Ignore</option>
+                              <optgroup label="Member fields">
+                                {MEMBER_MAPPING_FIELDS.filter(field => field.group === 'Member fields').map(field => (
+                                  <option key={field.key} value={`standard:${field.key}`}>
+                                    {field.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Import fields">
+                                {MEMBER_MAPPING_FIELDS.filter(field => field.group === 'Import fields').map(field => (
+                                  <option key={field.key} value={`standard:${field.key}`}>
+                                    {field.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {existingCustomMap.size > 0 && (
+                                <optgroup label="Existing custom fields">
+                                  {Array.from(existingCustomMap.entries()).map(([key, field]) => (
+                                    <option key={key} value={`existing_custom:${key}`}>
+                                      {field.field_label || field.label || formatKeyToLabel(key)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <option value={`new_custom:${getNewCustomFieldKey(m, idx)}`}>
+                                Save as custom field: {formatKeyToLabel(getNewCustomFieldKey(m, idx))}
+                              </option>
+                            </select>
                           </td>
                           <td className="py-2.5 px-4">
                             {m.targetCategory === 'new_custom' ? (
@@ -950,14 +1149,29 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 font-sans">
                       {parsedRows.slice(0, 10).map((row, idx) => {
-                        const first = row.first_name || row.firstname || row.fname || '';
-                        const last = row.last_name || row.lastname || row.lname || '';
-                        const name = row.full_name || row.name || (first || last ? `${first} ${last}`.trim() : `Member ${idx + 1}`);
-                        const gender = row.gender || row.sex || 'Female';
-                        const dob = row.birthdate || row.dob || row.date_of_birth || '1990-01-01';
-                        const phone = row.phone || row.mobile || row.contact_number || '-';
-                        const tin = row.tin_number || row.tin || row.tin_no || 'Not Set';
-                        const branch = row.branch_name || row.branch || branches.find(b => b.id === defaultBranchId)?.name || 'Main Branch';
+                        const first = getMappedValue(row, ['first_name']);
+                        const last = getMappedValue(row, ['last_name']);
+                        const fullName = getMappedValue(row, ['full_name']);
+                        const name = fullName || `${first} ${last}`.trim() || 'Missing name';
+                        const gender = getMappedValue(row, ['gender']) || 'Female (default)';
+                        const dob = getMappedValue(row, ['birthdate']) || '1990-01-01 (default)';
+                        const phone = getMappedValue(row, ['phone']) || '-';
+                        const tin = getMappedValue(row, ['tin_number']) || 'Not Set';
+                        const rawBranchCandidates = ['branch_id', 'branch_name', 'branch_code']
+                          .map(field => getMappedValue(row, [field]))
+                          .filter(Boolean);
+                        const matchedBranch = branches.find(branch =>
+                          rawBranchCandidates.some(rawBranch =>
+                            branch.id === rawBranch ||
+                            branch.code?.toLowerCase() === rawBranch.toLowerCase() ||
+                            branch.name?.toLowerCase() === rawBranch.toLowerCase()
+                          )
+                        );
+                        const fallbackBranch = branches.find(b => b.id === defaultBranchId) || branches[0];
+                        const branch = matchedBranch?.name ||
+                          (rawBranchCandidates.length > 0
+                            ? `${rawBranchCandidates.join(', ')} (unmatched; default used)`
+                            : `${fallbackBranch?.name || 'Main Branch'} (default)`);
 
                         return (
                           <tr key={idx} className="hover:bg-slate-900/40">

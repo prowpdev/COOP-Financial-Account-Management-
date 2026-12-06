@@ -32,7 +32,7 @@ interface JournalCustomFieldsModuleProps {
 
 const isJournalEntryField = (field: CustomField): boolean => {
   const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
-  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journal';
+  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journal' || ent === 'journals';
 };
 
 const parseFieldOptions = (options: any): string[] => {
