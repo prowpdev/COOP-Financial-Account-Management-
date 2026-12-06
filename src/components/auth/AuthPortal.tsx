@@ -1195,7 +1195,7 @@ const getErrorMessage = (error: unknown): string => {
                         Confirm Password
                       </label>
                       <input
-                        type="text"
+                        type="password"
                         value={staffRegPasswordConfirm}
                         onChange={handleVerifyRegPassword}
                         placeholder="Minimum 6 characters"
