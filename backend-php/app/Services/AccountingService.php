@@ -11,9 +11,62 @@ use App\Core\BranchScope;
 class AccountingService
 {
     private AuditLogger $audit;
+    private bool $customFieldsColumnChecked = false;
+    private bool $hasCustomFieldsColumn = false;
+
     public function __construct(private PDO $db)
     {
         $this->audit = new AuditLogger($this->db);
+    }
+
+    private function ensureJournalCustomFieldsColumn(): bool
+    {
+        if ($this->customFieldsColumnChecked) {
+            return $this->hasCustomFieldsColumn;
+        }
+        $this->customFieldsColumnChecked = true;
+        try {
+            $stmt = $this->db->query("SHOW COLUMNS FROM `journal_entries` LIKE 'custom_field_values'");
+            if ($stmt && $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $this->hasCustomFieldsColumn = true;
+                return true;
+            }
+            $this->db->exec("ALTER TABLE `journal_entries` ADD COLUMN `custom_field_values` LONGTEXT NULL");
+            $this->hasCustomFieldsColumn = true;
+        } catch (\Throwable) {
+            $this->hasCustomFieldsColumn = false;
+        }
+        return $this->hasCustomFieldsColumn;
+    }
+
+    private function decodeCustomFieldValues(mixed $raw): array
+    {
+        if (is_array($raw)) {
+            return $raw;
+        }
+        if (is_string($raw) && trim($raw) !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        return [];
+    }
+
+    private function sanitizeCustomFieldValues(mixed $input): array
+    {
+        if (!is_array($input)) {
+            return [];
+        }
+        $clean = [];
+        foreach ($input as $k => $v) {
+            $key = trim((string)$k);
+            if ($key === '') {
+                continue;
+            }
+            $clean[$key] = $v;
+        }
+        return $clean;
     }
 
     /**
@@ -194,6 +247,7 @@ class AccountingService
         ");
 
         foreach ($entries as &$entry) {
+            $entry['custom_field_values'] = $this->decodeCustomFieldValues($entry['custom_field_values'] ?? null);
             $lineStmt->execute([$entry['id']]);
             $entry['lines'] = $lineStmt->fetchAll(PDO::FETCH_ASSOC);
         }
@@ -221,6 +275,8 @@ class AccountingService
         if (!$entry) {
             return null;
         }
+
+        $entry['custom_field_values'] = $this->decodeCustomFieldValues($entry['custom_field_values'] ?? null);
 
         $lineStmt = $this->db->prepare("
             SELECT jl.*, coa.account_code, coa.name AS account_name
@@ -291,30 +347,57 @@ class AccountingService
 
             $branchId = $data['branch_id'] ?? 'br_main';
             $created_by = $data['created_by'] ?? ($data['performed_by'] ?? 'System User');
+            $customFieldValues = $this->sanitizeCustomFieldValues($data['custom_field_values'] ?? []);
+            $hasCustomCol = $this->ensureJournalCustomFieldsColumn();
 
-            $sql = "
-                INSERT INTO journal_entries (
-                    id, voucher_number, branch_id, posting_date, reference_type,
-                    description, total_debit, total_credit, period_id, status, created_by
-                ) VALUES (
-                    :id, :voucher_number, :branch_id, :posting_date, :reference_type,
-                    :description, :total_debit, :total_credit, :period_id, 'Posted', :created_by
-                )
-            ";
-
-            $stmt = $this->db->prepare($sql);
-            $stmt->execute([
-                'id'             => $id,
-                'voucher_number' => $voucherNo,
-                'branch_id'      => $branchId,
-                'posting_date'   => $postingDate,
-                'reference_type' => $data['reference_type'] ?? $defaultRef,
-                'description'    => $data['description'] ?? ($prefix . ' Entry'),
-                'total_debit'    => $totalDebit,
-                'total_credit'   => $totalCredit,
-                'period_id'      => $period_id,
-                'created_by'     => $created_by
-            ]);
+            if ($hasCustomCol) {
+                $sql = "
+                    INSERT INTO journal_entries (
+                        id, voucher_number, branch_id, posting_date, reference_type,
+                        description, total_debit, total_credit, period_id, status, created_by, custom_field_values
+                    ) VALUES (
+                        :id, :voucher_number, :branch_id, :posting_date, :reference_type,
+                        :description, :total_debit, :total_credit, :period_id, 'Posted', :created_by, :custom_field_values
+                    )
+                ";
+                $stmt = $this->db->prepare($sql);
+                $stmt->execute([
+                    'id'                  => $id,
+                    'voucher_number'      => $voucherNo,
+                    'branch_id'           => $branchId,
+                    'posting_date'        => $postingDate,
+                    'reference_type'      => $data['reference_type'] ?? $defaultRef,
+                    'description'         => $data['description'] ?? ($prefix . ' Entry'),
+                    'total_debit'         => $totalDebit,
+                    'total_credit'        => $totalCredit,
+                    'period_id'           => $period_id,
+                    'created_by'          => $created_by,
+                    'custom_field_values' => json_encode($customFieldValues, JSON_UNESCAPED_UNICODE)
+                ]);
+            } else {
+                $sql = "
+                    INSERT INTO journal_entries (
+                        id, voucher_number, branch_id, posting_date, reference_type,
+                        description, total_debit, total_credit, period_id, status, created_by
+                    ) VALUES (
+                        :id, :voucher_number, :branch_id, :posting_date, :reference_type,
+                        :description, :total_debit, :total_credit, :period_id, 'Posted', :created_by
+                    )
+                ";
+                $stmt = $this->db->prepare($sql);
+                $stmt->execute([
+                    'id'             => $id,
+                    'voucher_number' => $voucherNo,
+                    'branch_id'      => $branchId,
+                    'posting_date'   => $postingDate,
+                    'reference_type' => $data['reference_type'] ?? $defaultRef,
+                    'description'    => $data['description'] ?? ($prefix . ' Entry'),
+                    'total_debit'    => $totalDebit,
+                    'total_credit'   => $totalCredit,
+                    'period_id'      => $period_id,
+                    'created_by'     => $created_by
+                ]);
+            }
 
             $lineSql = "
                 INSERT INTO journal_lines (
@@ -525,6 +608,15 @@ class AccountingService
                 $setClauses[] = 'member_id = :member_id';
                 $updateParams[':member_id'] = $memId !== '' ? $memId : null;
             }
+            $hasCustomCol = $this->ensureJournalCustomFieldsColumn();
+            if (($hasCustomCol || isset($existingCols['custom_field_values'])) && array_key_exists('custom_field_values', $data)) {
+                $mergedCustom = array_merge(
+                    $this->decodeCustomFieldValues($existing['custom_field_values'] ?? null),
+                    $this->sanitizeCustomFieldValues($data['custom_field_values'])
+                );
+                $setClauses[] = 'custom_field_values = :custom_field_values';
+                $updateParams[':custom_field_values'] = json_encode($mergedCustom, JSON_UNESCAPED_UNICODE);
+            }
             if (isset($existingCols['updated_by'])) {
                 $setClauses[] = 'updated_by = :updated_by';
                 $updateParams[':updated_by'] = $actor;
@@ -588,6 +680,83 @@ class AccountingService
                 ],
                 (string)$actor,
                 'Journal entry edited by administrator',
+                'ADJUSTMENT'
+            );
+
+            $this->db->commit();
+            return $this->findJournalEntry((string)$existing['id']) ?? [];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Update only custom_field_values on a Journal Entry without altering accounting lines.
+     */
+    public function updateJournalCustomFields(string $id, array $customFieldValues, ?string $performedBy = null): array
+    {
+        $this->ensureJournalCustomFieldsColumn();
+        $this->db->beginTransaction();
+
+        try {
+            $selectSql = "
+                SELECT *
+                FROM journal_entries
+                WHERE (id = :id OR voucher_number = :voucher_number)
+            ";
+            $selectParams = ['id' => $id, 'voucher_number' => $id];
+            BranchScope::appendCondition($selectSql, $selectParams, 'branch_id');
+            $stmt = $this->db->prepare($selectSql . ' LIMIT 1 FOR UPDATE');
+            $stmt->execute($selectParams);
+            $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$existing) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            if (strtolower((string)($existing['status'] ?? '')) === 'reversed') {
+                throw new \RuntimeException('Reversed journal entries cannot be edited.');
+            }
+
+            $existingCustom = $this->decodeCustomFieldValues($existing['custom_field_values'] ?? null);
+            $mergedCustom = array_merge($existingCustom, $this->sanitizeCustomFieldValues($customFieldValues));
+            $actor = $performedBy ?: 'System User';
+
+            $existingCols = [];
+            try {
+                $colStmt = $this->db->query("SHOW COLUMNS FROM `journal_entries`");
+                while ($col = $colStmt->fetch(PDO::FETCH_ASSOC)) {
+                    $existingCols[strtolower((string)$col['Field'])] = true;
+                }
+            } catch (\Throwable) {
+                $existingCols = [];
+            }
+
+            $setClauses = ['custom_field_values = :custom_field_values'];
+            $params = [
+                ':id'                  => $existing['id'],
+                ':custom_field_values' => json_encode($mergedCustom, JSON_UNESCAPED_UNICODE),
+            ];
+            if (isset($existingCols['updated_by'])) {
+                $setClauses[] = 'updated_by = :updated_by';
+                $params[':updated_by'] = $actor;
+            }
+            if (isset($existingCols['updated_at'])) {
+                $setClauses[] = 'updated_at = NOW()';
+            }
+
+            $this->db->prepare('UPDATE journal_entries SET ' . implode(', ', $setClauses) . ' WHERE id = :id')
+                ->execute($params);
+
+            $this->audit->recordAuditTrail(
+                'journal_entries',
+                ['id' => $existing['id'], 'custom_field_values' => $existingCustom],
+                ['id' => $existing['id'], 'custom_field_values' => $mergedCustom],
+                (string)$actor,
+                'Updated journal voucher custom field attributes',
                 'ADJUSTMENT'
             );
 
@@ -1823,6 +1992,12 @@ public function deleteAccountingPeriod(string $id): bool
                 }
                 if (isset($jeCols['member_id'])) {
                     $cols['member_id'] = $resolvedMemberId;
+                }
+                if (isset($jeCols['custom_field_values']) || $this->ensureJournalCustomFieldsColumn()) {
+                    $cols['custom_field_values'] = json_encode(
+                        $this->sanitizeCustomFieldValues($item['custom_field_values'] ?? []),
+                        JSON_UNESCAPED_UNICODE
+                    );
                 }
 
                 $colNames = array_keys($cols);

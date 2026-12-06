@@ -7,6 +7,7 @@ import { ExcelWorkbench } from './components/config/ExcelWorkbench';
 import { MembersModule } from './components/operations/MembersModule';
 import { MemberProfileView } from './components/operations/MemberProfileView';
 import { MemberCustomFieldsModule } from './components/operations/MemberCustomFieldsModule';
+import { JournalCustomFieldsModule } from './components/operations/JournalCustomFieldsModule';
 import { UserDocumentManagementModule } from './components/operations/UserDocumentManagementModule';
 import { BoardResolutionsModule } from './components/operations/BoardResolutionsModule';
 import { UserProfileView } from './components/operations/UserProfileView';
@@ -47,6 +48,7 @@ const VALID_TABS: TabKey[] = [
   'members',
   'member_profile',
   'member_fields',
+  'journal_fields',
   'user_documents',
   'board_resolutions',
   'user_profile',
@@ -93,6 +95,10 @@ const TAB_ALIASES: Record<string, TabKey> = {
   fields: 'member_fields',
   memberfields: 'member_fields',
   member_custom_fields: 'member_fields',
+  journal_fields: 'journal_fields',
+  journalfields: 'journal_fields',
+  journal_custom_fields: 'journal_fields',
+  voucher_fields: 'journal_fields',
   tin: 'member_fields',
   documents: 'user_documents',
   user_documents: 'user_documents',
@@ -329,6 +335,7 @@ export default function App() {
         excel_workbench: 'Excel Grid Workbench',
         members: 'Member Registry',
         member_fields: 'Member Custom Fields & TIN',
+        journal_fields: 'Journal Entry Custom Fields',
         user_documents: 'User Document Management',
         board_resolutions: 'Board Resolutions',
         user_profile: 'User Profile & Assignments',
@@ -828,6 +835,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'journal_fields' && (
+            <JournalCustomFieldsModule
+              customFields={customFields}
+              currentUser={currentUser}
+              branches={branches}
+              onRefresh={refreshGlobalState}
+              onNavigateToJournals={() => navigateToAccountingView('voucher_cards')}
+            />
+          )}
+
           {activeTab === 'user_documents' && (
             <UserDocumentManagementModule
               currentUser={currentUser}
@@ -891,12 +908,14 @@ export default function App() {
             <AccountingModule
               accounts={accounts}
               branches={branches}
+              customFields={customFields}
               currentUser={currentUser}
               selectedBranchId={selectedBranchId}
               onSelectBranch={setSelectedBranchId}
               initialViewMode={route.accountingView}
               initialAccountId={route.accountId}
               onNavigateToView={navigateToAccountingView}
+              onNavigateToJournalFields={() => navigateToTab('journal_fields')}
             />
           )}
 

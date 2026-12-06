@@ -1020,6 +1020,17 @@ getLoanApplications: async (params?: {
       method: 'PUT',
       body: JSON.stringify(params)
     }),
+  updateJournalCustomFields: (
+    id: string,
+    payload: { custom_field_values: Record<string, any>; performed_by?: string; reason?: string }
+  ) =>
+    fetchApi<{ success: boolean; data: any; message?: string }>(
+      `/accounting/journals/${encodeURIComponent(id)}/custom-fields`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }
+    ),
   deleteJournalEntry: (id: string) =>
     fetchApi<{ success: boolean; message: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
       method: 'DELETE'
@@ -1305,7 +1316,13 @@ deleteMemberType : async (id) =>{
     method: 'DELETE'
   });
 },
-  getCustomFields: async () => {
+  getCustomFields: async (entity?: string) => {
+    if (entity) {
+      const res = await fetchApi<{ success: boolean; data: any[] }>(
+        `/config/custom-fields?entity=${encodeURIComponent(entity)}`
+      );
+      return { success: true, data: safeArray(res) };
+    }
     const res = await fetchApi<{ success: boolean; data: any }>('/config/all');
     return { success: true, data: res.data?.custom_fields || [] };
   },

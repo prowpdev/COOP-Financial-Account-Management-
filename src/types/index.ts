@@ -115,16 +115,18 @@ export interface ApprovalRule {
 
 export interface CustomField {
   id: string;
-  entity: 'Member' | 'Loan';
+  entity: 'Member' | 'Loan' | 'JournalEntry' | 'User' | string;
+  entity_type?: string;
   field_name?: string;
   field_key?: string;
   field_label?: string;
   label?: string;
   field_type: 'Text' | 'Number' | 'Date' | 'Dropdown' | 'Radio' | 'Checkbox' | 'Currency' | 'Phone' | 'Email' | 'File' | 'Image' | 'Document' | 'PDF';
-  options: string[];
+  options: string[] | string;
   required: boolean;
   is_required?: boolean | number;
   default_value: string;
+  display_order?: number;
   active: boolean;
 }
 
@@ -393,6 +395,9 @@ export interface JournalEntry {
   status: string;
   created_by: string;
   posted_at: string;
+  updated_by?: string;
+  updated_at?: string;
+  custom_field_values?: Record<string, any>;
   lines?: JournalLine[];
 }
 

@@ -7,7 +7,11 @@ import {
   Calendar,
   Building2,
   Pencil,
-  Upload
+  Upload,
+  Sliders,
+  Eye,
+  Paperclip,
+  ExternalLink
 } from 'lucide-react';
 import { JournalEntryImportModal } from './JournalEntryImportModal';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
@@ -19,12 +23,56 @@ import { CashDisbursementJournal } from './CashDisbursementJournal';
 import { AccountingOverviewDashboard } from './AccountingOverviewDashboard';
 import { GLReconciliationView } from './GLReconciliationView';
 import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
+import { CustomFileUploadField } from '../common/CustomFileUploadField';
 import { api } from '../../services/api';
-import { Account, Branch, JournalEntry, User, AccountingMapping, Member } from '../../types';
+import { Account, Branch, CustomField, JournalEntry, User, AccountingMapping, Member } from '../../types';
+
+const isJournalEntryField = (field: CustomField): boolean => {
+  const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
+  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journal';
+};
+
+const parseFieldOptions = (options: any): string[] => {
+  if (Array.isArray(options)) {
+    return options.map(o => String(o).trim()).filter(Boolean);
+  }
+  if (typeof options === 'string') {
+    const trimmed = options.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map(o => String(o).trim()).filter(Boolean);
+      }
+    } catch {
+      return trimmed.split(',').map(s => s.trim()).filter(Boolean);
+    }
+  }
+  return [];
+};
+
+const hasCustomValue = (val: any): boolean => {
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (typeof val === 'number' || typeof val === 'boolean') return true;
+  if (typeof val === 'object') {
+    return Boolean(val.name || val.fileName || val.path || val.url || val.dataUrl || Object.keys(val).length > 0);
+  }
+  return Boolean(val);
+};
+
+const formatCustomFieldText = (val: any): string => {
+  if (val === undefined || val === null || val === '') return '';
+  if (typeof val === 'object') {
+    return val.name || val.fileName || val.label || (val.url ? 'Attached File' : '');
+  }
+  return String(val);
+};
 
 interface AccountingModuleProps {
   accounts: Account[];
   branches: Branch[];
+  customFields?: CustomField[];
   currentUser: User;
   selectedBranchId?: string;
   onSelectBranch?: (id: string) => void;
@@ -32,6 +80,7 @@ interface AccountingModuleProps {
   initialViewMode?: AccountingTabKey;
   initialAccountId?: string;
   onNavigateToView?: (view: AccountingTabKey, accountId?: string) => void;
+  onNavigateToJournalFields?: () => void;
 }
 
 export type AccountingTabKey =
@@ -49,19 +98,23 @@ export type AccountingTabKey =
 export const AccountingModule: React.FC<AccountingModuleProps> = ({
   accounts,
   branches,
+  customFields: propCustomFields,
   currentUser,
   selectedBranchId,
   onSelectBranch,
   members: propMembers,
   initialViewMode,
   initialAccountId,
-  onNavigateToView
+  onNavigateToView,
+  onNavigateToJournalFields
 }) => {
   const [journals, setJournals] = useState<JournalEntry[]>([]);
   const [mappings, setMappings] = useState<AccountingMapping[]>([]);
+  const [loadedCustomFields, setLoadedCustomFields] = useState<CustomField[]>(propCustomFields || []);
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
   const [isLoading, setIsLoading] = useState(true);
   const [isCreatingJV, setIsCreatingJV] = useState(false);
+  const [viewingVoucher, setViewingVoucher] = useState<JournalEntry | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isSubmittingJV, setIsSubmittingJV] = useState(false);
   const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
@@ -70,6 +123,28 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<AccountingTabKey>(initialViewMode || 'overview');
+
+  useEffect(() => {
+    if (propCustomFields) {
+      setLoadedCustomFields(propCustomFields);
+    }
+  }, [propCustomFields]);
+
+  useEffect(() => {
+    if (propCustomFields !== undefined) return;
+    api.getCustomFields('JournalEntry')
+      .then(res => {
+        if (res && Array.isArray(res.data)) {
+          setLoadedCustomFields(res.data);
+        }
+      })
+      .catch(err => console.error('Failed to load journal custom fields:', err));
+  }, [propCustomFields]);
+
+  const journalCustomFields = useMemo(() => {
+    const source = propCustomFields ?? loadedCustomFields;
+    return (source || []).filter(f => isJournalEntryField(f) && f.active !== false);
+  }, [propCustomFields, loadedCustomFields]);
 
   const canEditJournals = useMemo(() => {
     const roleIdLower = (currentUser?.role_id || '').toLowerCase();
@@ -189,6 +264,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     reference_id: '',
     reference_type: '',
     voucher_type: 'JV' as 'JV' | 'OR' | 'CD',
+    custom_field_values: {} as Record<string, any>,
     lines: [
       { account_id: 'acc_5110', debit: 1500, credit: 0, debitText: '1,500.00', creditText: '', subsidiary_type: '' as any, subsidiary_id: '' as any },
       { account_id: 'acc_1110', debit: 0, credit: 1500, debitText: '', creditText: '1,500.00', subsidiary_type: '' as any, subsidiary_id: '' as any }
@@ -363,7 +439,34 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       type: 'date',
       sortable: true,
       render: (val) => <span className="text-slate-400">{val ? new Date(val).toLocaleString() : '-'}</span>
-    }
+    },
+    ...journalCustomFields.map((cf): ExcelColumn<JournalEntry> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          if (typeof val === 'object') {
+            return (
+              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[11px] font-medium">
+                <Paperclip className="w-3 h-3 shrink-0" />
+                <span className="truncate max-w-[120px]">{formatCustomFieldText(val)}</span>
+              </span>
+            );
+          }
+          return <span className="text-xs text-slate-200">{String(val)}</span>;
+        }
+      };
+    })
   ];
 
   const safeJournals = Array.isArray(journals) ? journals : [];
@@ -421,6 +524,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           debit: Number(l.debit) || 0,
           credit: Number(l.credit) || 0,
           created_by: j.created_by,
+          custom_field_values: j.custom_field_values || {},
           branch_name: branches.find(b => b.id === j.branch_id)?.name || 'Main Branch'
         });
       });
@@ -517,7 +621,26 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       sortable: true,
       badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
     },
-    { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true }
+    { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
+    ...journalCustomFields.map((cf): ExcelColumn<any> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
+        }
+      };
+    })
   ];
 
   const handleAddLine = () => {
@@ -693,6 +816,14 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       ];
     }
 
+    const defaultCustomValues: Record<string, any> = {};
+    journalCustomFields.forEach(cf => {
+      const key = cf.field_key || cf.field_name || '';
+      if (key && cf.default_value !== undefined && cf.default_value !== '') {
+        defaultCustomValues[key] = cf.default_value;
+      }
+    });
+
     setJvForm({
       posting_date: new Date().toISOString().split('T')[0],
       branch_id: selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar'),
@@ -701,6 +832,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       reference_id: '',
       reference_type: '',
       voucher_type: type,
+      custom_field_values: defaultCustomValues,
       lines: defaultLines
     });
     setIsCreatingJV(true);
@@ -754,6 +886,14 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       existingLines.find(l => l.subsidiary_type === 'Member' && l.subsidiary_id)?.subsidiary_id ||
       '';
 
+    const defaultCustomValues: Record<string, any> = {};
+    journalCustomFields.forEach(cf => {
+      const key = cf.field_key || cf.field_name || '';
+      if (key && cf.default_value !== undefined && cf.default_value !== '') {
+        defaultCustomValues[key] = cf.default_value;
+      }
+    });
+
     setJvForm({
       posting_date: (entry.posting_date || new Date().toISOString().split('T')[0]).slice(0, 10),
       branch_id: entry.branch_id || (selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar')),
@@ -762,6 +902,10 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       reference_id: (entry as any).reference_id || '',
       reference_type: entry.reference_type || '',
       voucher_type: detectedType,
+      custom_field_values: {
+        ...defaultCustomValues,
+        ...(entry.custom_field_values || {})
+      },
       lines: mappedLines
     });
     setIsCreatingJV(true);
@@ -801,6 +945,15 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       return;
     }
 
+    for (const cf of journalCustomFields) {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      if ((cf.required || cf.is_required) && !hasCustomValue(jvForm.custom_field_values?.[key])) {
+        setErrorMsg(`Custom voucher field "${label}" is required.`);
+        return;
+      }
+    }
+
     const sanitizedLines = jvForm.lines.map(l => ({
       account_id: l.account_id,
       debit: Number((Number(l.debit) || 0).toFixed(2)),
@@ -819,6 +972,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         reference_id: jvForm.reference_id?.trim() || undefined,
         reference_type: jvForm.reference_type || undefined,
         voucher_type: voucherTypeToCreate,
+        custom_field_values: jvForm.custom_field_values || {},
         lines: sanitizedLines,
         performed_by: currentUser.name
       };
@@ -949,6 +1103,18 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
               <Upload className="w-3.5 h-3.5" />
               <span>Import CSV</span>
             </button>
+            {onNavigateToJournalFields && (
+              <button
+                type="button"
+                id="btn-manage-journal-custom-fields"
+                onClick={onNavigateToJournalFields}
+                className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
+                title="Configure custom fields for Journal Entries and Vouchers"
+              >
+                <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Custom Fields</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1128,6 +1294,120 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Dynamic Journal Entry Custom Fields */}
+              {journalCustomFields.length > 0 && (
+                <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center space-x-1.5">
+                      <Sliders className="w-3.5 h-3.5" />
+                      <span>Custom Voucher Attributes</span>
+                    </span>
+                    {onNavigateToJournalFields && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCreatingJV(false);
+                          onNavigateToJournalFields();
+                        }}
+                        className="text-[11px] text-emerald-400 hover:underline font-medium cursor-pointer"
+                      >
+                        Manage Journal Fields
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {journalCustomFields.map(cf => {
+                      const key = cf.field_key || cf.field_name || '';
+                      const label = cf.label || cf.field_label || key;
+                      const isRequired = Boolean(cf.required || cf.is_required);
+                      const fieldType = cf.field_type;
+                      const val = jvForm.custom_field_values?.[key] ?? '';
+                      const opts = parseFieldOptions(cf.options);
+                      const isFile = ['file', 'image', 'document', 'pdf'].includes(String(fieldType).toLowerCase());
+
+                      return (
+                        <div key={cf.id} className={isFile ? 'sm:col-span-2' : ''}>
+                          <label className="text-xs text-slate-300 font-medium block mb-1">
+                            {label}
+                            {isRequired && <span className="text-rose-400 ml-1">*</span>}
+                          </label>
+                          {isFile ? (
+                            <CustomFileUploadField
+                              label={label}
+                              fieldType={fieldType}
+                              required={isRequired}
+                              value={val}
+                              onChange={nextVal =>
+                                setJvForm(prev => ({
+                                  ...prev,
+                                  custom_field_values: {
+                                    ...prev.custom_field_values,
+                                    [key]: nextVal
+                                  }
+                                }))
+                              }
+                            />
+                          ) : fieldType === 'Dropdown' ? (
+                            <select
+                              value={typeof val === 'string' ? val : ''}
+                              onChange={e =>
+                                setJvForm(prev => ({
+                                  ...prev,
+                                  custom_field_values: {
+                                    ...prev.custom_field_values,
+                                    [key]: e.target.value
+                                  }
+                                }))
+                              }
+                              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
+                            >
+                              <option value="">Select option...</option>
+                              {opts.map(opt => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : fieldType === 'Date' ? (
+                            <input
+                              type="date"
+                              value={typeof val === 'string' ? val : ''}
+                              onChange={e =>
+                                setJvForm(prev => ({
+                                  ...prev,
+                                  custom_field_values: {
+                                    ...prev.custom_field_values,
+                                    [key]: e.target.value
+                                  }
+                                }))
+                              }
+                              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                            />
+                          ) : (
+                            <input
+                              type={fieldType === 'Number' || fieldType === 'Currency' ? 'number' : fieldType === 'Email' ? 'email' : 'text'}
+                              step={fieldType === 'Currency' || fieldType === 'Number' ? 'any' : undefined}
+                              placeholder={cf.default_value ? `${cf.default_value}` : `Enter ${label}...`}
+                              value={typeof val === 'object' ? '' : String(val ?? '')}
+                              onChange={e =>
+                                setJvForm(prev => ({
+                                  ...prev,
+                                  custom_field_values: {
+                                    ...prev.custom_field_values,
+                                    [key]: e.target.value
+                                  }
+                                }))
+                              }
+                              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Journal Lines Table */}
               <div className="space-y-2">
@@ -1376,6 +1656,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           exportFileName="general_journal_cda"
           data={enrichedJournals}
           columns={generalJournalCols}
+          onRowClick={(item) => setViewingVoucher(item)}
           onRowEdit={canEditJournals ? (item) => openEditModal(item) : undefined}
           onRowDelete={canEditJournals ? deleteJournalEntry : undefined}
           defaultSortKey="posting_date"
@@ -1388,9 +1669,11 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           journals={journals}
           branches={branches}
           accounts={accounts}
+          customFields={journalCustomFields}
           selectedBranch={selectedBranch}
           onSelectBranch={handleBranchChange}
           onNewReceipt={() => openCreateModal('OR')}
+          onViewVoucher={(item) => setViewingVoucher(item)}
           onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
         />
       )}
@@ -1400,9 +1683,11 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           journals={journals}
           branches={branches}
           accounts={accounts}
+          customFields={journalCustomFields}
           selectedBranch={selectedBranch}
           onSelectBranch={handleBranchChange}
           onNewDisbursement={() => openCreateModal('CD')}
+          onViewVoucher={(item) => setViewingVoucher(item)}
           onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
         />
       )}
@@ -1430,9 +1715,32 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                 isOR ? 'Cash Receipt / OR' :
                 isCD ? 'Cash Disbursement (CDV)' : 'General Journal Voucher (JV)';
 
+              const cardCustomItems = (() => {
+                const values = j.custom_field_values || {};
+                const configuredKeys = new Set<string>();
+                const items: Array<{ key: string; label: string; value: any }> = [];
+
+                journalCustomFields.forEach(cf => {
+                  const k = cf.field_key || cf.field_name || '';
+                  if (!k) return;
+                  configuredKeys.add(k);
+                  if (hasCustomValue(values[k])) {
+                    items.push({ key: k, label: cf.label || cf.field_label || k, value: values[k] });
+                  }
+                });
+
+                Object.entries(values).forEach(([k, v]) => {
+                  if (!configuredKeys.has(k) && hasCustomValue(v)) {
+                    items.push({ key: k, label: k.replace(/_/g, ' '), value: v });
+                  }
+                });
+
+                return items;
+              })();
+
               return (
                 <div key={j.id} className={`rounded-2xl p-5 border shadow-sm space-y-3 ${borderBadge}`}>
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center space-x-2">
                       <span className="font-mono font-bold text-sm text-emerald-400">{j.voucher_number}</span>
                       <span className={`text-[10px] px-2 py-0.5 rounded font-semibold uppercase ${
@@ -1449,6 +1757,15 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                       <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold">
                         {j.status}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewingVoucher(j)}
+                        className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                        title="View voucher details & custom fields"
+                      >
+                        <Eye className="w-3 h-3 text-emerald-400" />
+                        <span>Details</span>
+                      </button>
                       {canEditJournals && !isReversed && (
                         <button
                           type="button"
@@ -1464,6 +1781,20 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                   </div>
 
                   <p className="text-xs text-slate-300">{j.description}</p>
+
+                  {/* Custom Field Values Summary on Voucher Card */}
+                  {cardCustomItems.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {cardCustomItems.map(item => (
+                        <div key={item.key} className="text-[11px] flex items-center justify-between gap-2 bg-slate-900/70 px-2.5 py-1 rounded-lg border border-slate-800">
+                          <span className="text-slate-400 font-medium truncate">{item.label}:</span>
+                          <span className="text-emerald-300 font-mono font-semibold truncate">
+                            {formatCustomFieldText(item.value)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Lines preview */}
                   <div className="overflow-x-auto border-t border-slate-800/80 pt-2">
@@ -1571,6 +1902,204 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
             window.dispatchEvent(new CustomEvent('coop:data-changed'));
           }}
         />
+      )}
+
+      {/* Journal Voucher Detail Modal (Displays Header, Lines, and Custom Fields) */}
+      {viewingVoucher && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-start justify-between border-b border-slate-800 pb-3">
+              <div>
+                <div className="flex items-center space-x-2">
+                  <span className="font-mono font-bold text-base text-emerald-400">
+                    {viewingVoucher.voucher_number}
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold uppercase">
+                    {viewingVoucher.status || 'Posted'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">{viewingVoucher.description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingVoucher(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-slate-950/70 p-3.5 rounded-xl border border-slate-800">
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Posting Date</span>
+                <span className="font-mono text-slate-200">{viewingVoucher.posting_date}</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Reference ID</span>
+                <span className="font-mono text-amber-400">{(viewingVoucher as any).reference_id || viewingVoucher.voucher_number || '-'}</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Branch</span>
+                <span className="text-slate-200">
+                  {branches.find(b => b.id === viewingVoucher.branch_id)?.name || viewingVoucher.branch_name || 'Main Branch'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Module / Stream</span>
+                <span className="text-slate-200">{viewingVoucher.reference_type || 'Manual JV'}</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Prepared By</span>
+                <span className="text-slate-200">{viewingVoucher.created_by || 'System'}</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-slate-500 block">Total Amount</span>
+                <span className="font-mono font-bold text-emerald-400">{formatMoney(viewingVoucher.total_debit)}</span>
+              </div>
+            </div>
+
+            {/* Custom Voucher Attributes inside Voucher Detail Modal */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center space-x-1.5">
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Custom Voucher Attributes</span>
+                </span>
+                {onNavigateToJournalFields && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewingVoucher(null);
+                      onNavigateToJournalFields();
+                    }}
+                    className="text-[11px] text-emerald-400 hover:underline font-medium cursor-pointer"
+                  >
+                    Configure Fields
+                  </button>
+                )}
+              </div>
+
+              {(() => {
+                const values = viewingVoucher.custom_field_values || {};
+                const configuredKeys = new Set<string>();
+                const rows: Array<{ key: string; label: string; value: any }> = [];
+
+                journalCustomFields.forEach(cf => {
+                  const k = cf.field_key || cf.field_name || '';
+                  if (!k) return;
+                  configuredKeys.add(k);
+                  rows.push({
+                    key: k,
+                    label: cf.label || cf.field_label || k,
+                    value: values[k]
+                  });
+                });
+
+                Object.entries(values).forEach(([k, v]) => {
+                  if (!configuredKeys.has(k) && hasCustomValue(v)) {
+                    rows.push({ key: k, label: k.replace(/_/g, ' '), value: v });
+                  }
+                });
+
+                if (rows.length === 0) {
+                  return (
+                    <div className="p-3 rounded-xl border border-dashed border-slate-800 text-xs text-slate-400">
+                      No Journal Entry custom fields configured or recorded for this voucher.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {rows.map(row => {
+                      const val = row.value;
+                      const isObj = val && typeof val === 'object';
+                      const fileHref = isObj ? (val.dataUrl || val.url || (val.path ? `/api${val.path}` : '')) : '';
+
+                      return (
+                        <div key={row.key} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                          <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                            {row.label}
+                          </span>
+                          {!hasCustomValue(val) ? (
+                            <span className="text-xs text-slate-500 italic">Not provided</span>
+                          ) : isObj && fileHref ? (
+                            <a
+                              href={fileHref}
+                              download={val.name || val.fileName || row.key}
+                              className="inline-flex items-center space-x-1.5 text-xs text-emerald-400 hover:underline font-medium"
+                            >
+                              <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{formatCustomFieldText(val)}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <span className="text-xs font-medium text-white break-words block">
+                              {formatCustomFieldText(val)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Accounting Lines */}
+            <div className="overflow-x-auto border border-slate-800 rounded-xl">
+              <table className="w-full text-left text-xs text-slate-300">
+                <thead className="bg-slate-950 text-[10px] text-slate-400 uppercase font-semibold">
+                  <tr>
+                    <th className="py-2 px-3">Account Code &amp; Title</th>
+                    <th className="py-2 px-3 text-right">Debit (₱)</th>
+                    <th className="py-2 px-3 text-right">Credit (₱)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800 font-mono">
+                  {viewingVoucher.lines?.map(l => (
+                    <tr key={l.id}>
+                      <td className="py-2 px-3">
+                        <span className="text-emerald-400 mr-2">{l.account_code}</span>
+                        <span className="text-slate-200 font-sans">{l.account_name}</span>
+                      </td>
+                      <td className="py-2 px-3 text-right text-emerald-400 font-medium">
+                        {Number(l.debit) > 0 ? formatMoney(Number(l.debit)) : '-'}
+                      </td>
+                      <td className="py-2 px-3 text-right text-blue-400 font-medium">
+                        {Number(l.credit) > 0 ? formatMoney(Number(l.credit)) : '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end space-x-2 pt-3 border-t border-slate-800">
+              {canEditJournals && String(viewingVoucher.status || '').toLowerCase() !== 'reversed' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingVoucher;
+                    setViewingVoucher(null);
+                    openEditModal(target);
+                  }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl cursor-pointer inline-flex items-center space-x-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Voucher</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewingVoucher(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-xl cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

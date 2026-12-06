@@ -280,6 +280,35 @@ class AccountingController extends BaseController
     }
 
     /**
+     * PUT /api/accounting/journals/:id/custom-fields
+     */
+    public function updateJournalCustomFields(string $id): never
+    {
+        $user = $this->getCurrentUser();
+        if (!$user || (isset($user['active']) && (int)$user['active'] === 0)) {
+            $this->error('Access denied. Valid active staff account required.', 403);
+        }
+
+        $input = $this->getRequestBody();
+        $customFieldValues = $input['custom_field_values'] ?? null;
+        if (!is_array($customFieldValues)) {
+            $this->error('custom_field_values must be a key-value object.', 422);
+        }
+
+        $performedBy = (string)($user['full_name'] ?? $user['username'] ?? $input['performed_by'] ?? 'System User');
+
+        try {
+            $entry = $this->accounting->updateJournalCustomFields($id, $customFieldValues, $performedBy);
+            $this->success($entry, 'Journal entry custom fields updated successfully.');
+        } catch (\RuntimeException $e) {
+            $status = $e->getMessage() === 'Journal entry not found.' ? 404 : 400;
+            $this->error($e->getMessage(), $status);
+        } catch (\Throwable $e) {
+            $this->error('Failed to update journal custom fields: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
      * PUT /api/config/chart-of-accounts/:id
      */
     public function updateAccount(string $id): never

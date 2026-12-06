@@ -74,6 +74,14 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const [members, setMembers] = useState<Member[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBranch, setSelectedBranch] = useState(selectedBranchId || 'all');
+  const memberCustomFields = useMemo(
+    () =>
+      (customFields || []).filter(cf => {
+        const ent = String(cf.entity || cf.entity_type || 'Member').trim().toLowerCase();
+        return ent === '' || ent === 'member';
+      }),
+    [customFields]
+  );
   const [isRegistering, setIsRegistering] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -150,8 +158,8 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     ];
 
     // Dynamic custom columns based on configured and imported customFields
-    const dynamicCustomCols: ExcelColumn<Member>[] = (customFields || [])
-      .filter(f => (!f.entity || f.entity === 'Member') && f.active !== false && f.field_name !== 'tin_number' && f.field_name !== 'notes' && f.field_name !== 'id_photo')
+    const dynamicCustomCols: ExcelColumn<Member>[] = memberCustomFields
+      .filter(f => f.active !== false && f.field_name !== 'tin_number' && f.field_name !== 'notes' && f.field_name !== 'id_photo')
       .map(cf => {
         const fieldKey = cf.field_name || cf.field_key || '';
         return {
@@ -617,13 +625,13 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
               </div>
 
               {/* Dynamic Custom Form Fields (Req 13, Test 8) */}
-              {customFields.filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes')).length > 0 && (
+              {memberCustomFields.filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes')).length > 0 && (
                 <div className="pt-3 border-t border-slate-800">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">
                     Dynamic Cooperative Custom Fields
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                 {customFields
+                 {memberCustomFields
                   .filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes'))
                   .map(cf => {
                   const options =
@@ -887,13 +895,13 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
               </div>
 
               {/* Dynamic Custom Form Fields */}
-              {customFields.filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes')).length > 0 && (
+              {memberCustomFields.filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes')).length > 0 && (
                 <div className="pt-3 border-t border-slate-800">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">
                     Dynamic Cooperative Custom Fields
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {customFields
+                    {memberCustomFields
                       .filter(cf => cf.field_key !== 'tin_number' && cf.field_name !== 'tin_number' && !(cf.label || cf.field_label || '').toLowerCase().includes('tin') && cf.field_key !== 'notes' && cf.field_name !== 'notes' && !(cf.label || cf.field_label || '').toLowerCase().includes('notes'))
                       .map(cf => {
                         const fieldKey = cf.field_key || cf.field_name || '';
@@ -1209,7 +1217,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
         allMembers={safeMembers}
         branches={branches}
         memberTypes={memberTypes}
-        customFields={customFields}
+        customFields={memberCustomFields}
         selectedBranchName={selectedBranch === 'all' ? 'All Branches' : branches.find(b => b.id === selectedBranch)?.name || 'Filtered Branch'}
       />
 
@@ -1219,7 +1227,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
         onClose={() => setIsImportModalOpen(false)}
         branches={branches}
         memberTypes={memberTypes}
-        customFields={customFields}
+        customFields={memberCustomFields}
         currentUser={currentUser}
         onNavigateToFields={onNavigateToFields}
         onImportSuccess={({ importedCount, newCustomFields }) => {

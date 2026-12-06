@@ -3338,7 +3338,10 @@ function CustomFieldsConfig({
       <div>
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Configured Custom Form Attributes</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-          {fields.map(f => (
+          {fields.filter(f => {
+            const ent = String(f.entity || f.entity_type || 'Member').trim().toLowerCase();
+            return ent === '' || ent === 'member';
+          }).map(f => (
             <div key={f.id} className="bg-slate-800/60 rounded-xl p-3.5 border border-slate-700">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white">{f.label}</span>

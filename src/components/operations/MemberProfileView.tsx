@@ -350,8 +350,10 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
     }
   ];
 
-  // Additional custom document fields from system
+  // Additional custom document fields from system (strictly Member entity)
   const dynamicDocFields = customFields.filter(cf => {
+    const ent = String(cf.entity || cf.entity_type || 'Member').trim().toLowerCase();
+    if (ent !== '' && ent !== 'member') return false;
     const key = cf.field_name || cf.field_key || '';
     const fType = String(cf.field_type || '').toLowerCase();
     const isFile = ['file', 'image', 'document', 'pdf'].includes(fType);
@@ -1441,7 +1443,10 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {customFields
-                  .filter(f => (f.entity || 'Member') === 'Member')
+                  .filter(f => {
+                    const ent = String(f.entity || f.entity_type || 'Member').trim().toLowerCase();
+                    return ent === '' || ent === 'member';
+                  })
                   .map(f => {
                     const key = f.field_name || f.field_key || '';
                     const label = f.field_label || f.label || key;

@@ -48,6 +48,7 @@ export type TabKey =
   | 'members'
   | 'member_profile'
   | 'member_fields'
+  | 'journal_fields'
   | 'user_documents'
   | 'board_resolutions'
   | 'user_profile'
@@ -221,6 +222,15 @@ export const SIDEBAR_MODULE_TOGGLES: SidebarModuleToggleItem[] = [
     label: 'Member Custom Fields',
     shortLabel: 'Custom Fields',
     description: 'Custom member attributes and TIN',
+    group: 'workspace',
+    icon: Sliders
+  },
+  {
+    key: 'feature_journal_custom_fields',
+    tabId: 'journal_fields',
+    label: 'Journal Entry Custom Fields',
+    shortLabel: 'Journal Fields',
+    description: 'Custom attributes for Journal Vouchers (JV, OR, CDV)',
     group: 'workspace',
     icon: Sliders
   },
@@ -563,6 +573,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: 'Fields',
       section: 'admin',
       featureKey: 'feature_custom_fields'
+    },
+    {
+      id: 'journal_fields',
+      label: 'Journal Entry Custom Fields',
+      shortLabel: 'Journal Fields',
+      icon: Sliders,
+      badge: 'JV',
+      section: 'admin',
+      featureKey: 'feature_journal_custom_fields'
     },
     {
       id: 'excel_workbench',

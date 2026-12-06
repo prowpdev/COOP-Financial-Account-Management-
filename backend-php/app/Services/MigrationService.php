@@ -683,6 +683,24 @@ class MigrationService
             }
         }
 
+        // 4. custom_field_values in journal_entries for Journal Entry custom attributes
+        if (isset($schemas['journal_entries'])) {
+            $hasCustomFieldValues = false;
+            foreach ($schemas['journal_entries']['columns'] as $col) {
+                if (strtolower($col['name']) === 'custom_field_values') {
+                    $hasCustomFieldValues = true;
+                    break;
+                }
+            }
+            if (!$hasCustomFieldValues) {
+                $schemas['journal_entries']['columns'][] = [
+                    'name'       => 'custom_field_values',
+                    'type'       => 'longtext',
+                    'definition' => "`custom_field_values` longtext DEFAULT NULL",
+                ];
+            }
+        }
+
         return $schemas;
     }
 

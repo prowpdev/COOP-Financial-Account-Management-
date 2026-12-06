@@ -2257,11 +2257,15 @@ router.put('/config/approval-rules/:id', (req: Request, res: Response) => {
 // ==========================================
 
 router.get(['/config/custom-fields', '/custom-fields'], (req: Request, res: Response) => {
-  let fields = db.getTable('custom_fields') || [];
+  let fields = (db.getTable('custom_fields') || []).map((f: any) => ({
+    ...f,
+    entity: f.entity || f.entity_type || 'Member',
+    entity_type: f.entity_type || f.entity || 'Member'
+  }));
   const entityQuery = req.query.entity as string;
   const userIdQuery = req.query.user_id as string;
   if (entityQuery && entityQuery !== 'All') {
-    fields = fields.filter(f => f.entity && f.entity.toLowerCase() === entityQuery.toLowerCase());
+    fields = fields.filter(f => String(f.entity || f.entity_type || 'Member').toLowerCase() === entityQuery.toLowerCase());
   }
   if (userIdQuery) {
     fields = fields.filter(f => f.user_id === userIdQuery);
@@ -2272,34 +2276,53 @@ router.get(['/config/custom-fields', '/custom-fields'], (req: Request, res: Resp
 router.post('/config/custom-fields', (req: Request, res: Response) => {
   const {
     entity,
+    entity_type,
     field_name,
+    field_key,
     field_label,
+    label,
     field_type,
     options,
     required,
+    is_required,
     default_value,
     changed_by,
     reason
   } = req.body;
 
-  const key = (field_name || field_label || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  const rawLabel = String(field_label || label || field_name || field_key || '').trim();
+  const rawKeySource = String(field_name || field_key || rawLabel).trim();
+  const key = rawKeySource.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  if (!rawLabel || !key) {
+    return res.status(422).json({ success: false, error: 'Custom field label and system field key are required.' });
+  }
+
+  const normalizedEntity = String(entity || entity_type || 'Member').trim() || 'Member';
+  const normalizedOptions = Array.isArray(options)
+    ? options.map((o: any) => String(o).trim()).filter(Boolean)
+    : typeof options === 'string' && options.trim()
+      ? options.split(',').map((o: string) => o.trim()).filter(Boolean)
+      : [];
+  const isReq = Boolean(required ?? is_required);
+
   const newField = {
     id: `cf_${Date.now()}`,
-    entity: entity || 'Member',
+    entity: normalizedEntity,
+    entity_type: normalizedEntity,
     field_name: key,
     field_key: key,
-    field_label: field_label || field_name || 'Custom Field',
-    label: field_label || field_name || 'Custom Field',
+    field_label: rawLabel,
+    label: rawLabel,
     field_type: field_type || 'Text',
-    options: Array.isArray(options) ? options : [],
-    required: Boolean(required),
-    is_required: Boolean(required),
+    options: normalizedOptions,
+    required: isReq,
+    is_required: isReq,
     default_value: default_value || '',
     active: true
   };
 
   db.insert('custom_fields', newField);
-  db.recordAudit(`Custom Field Created: ${newField.field_label}`, 'None', newField, changed_by || 'Admin', reason || 'Added new custom attribute');
+  db.recordAudit(`Custom Field Created (${normalizedEntity}): ${newField.field_label}`, 'None', newField, changed_by || 'Admin', reason || 'Added new custom attribute');
 
   res.json({ success: true, data: newField });
 });
@@ -2313,14 +2336,35 @@ router.put('/config/custom-fields/:id', (req: Request, res: Response) => {
     return res.status(404).json({ success: false, error: 'Custom field not found' });
   }
 
+  const nextEntity = String(req.body.entity || req.body.entity_type || field.entity || field.entity_type || 'Member').trim();
+  const nextKeyRaw = String(req.body.field_name || req.body.field_key || field.field_key || field.field_name || '').trim();
+  const nextKey = nextKeyRaw.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || field.field_key || field.field_name;
+  const nextLabel = String(req.body.field_label || req.body.label || field.field_label || field.label || '').trim();
+  const nextReq = req.body.required !== undefined
+    ? Boolean(req.body.required)
+    : (req.body.is_required !== undefined ? Boolean(req.body.is_required) : Boolean(field.required ?? field.is_required));
+  const nextOptions = req.body.options !== undefined
+    ? (Array.isArray(req.body.options)
+        ? req.body.options.map((o: any) => String(o).trim()).filter(Boolean)
+        : typeof req.body.options === 'string' && req.body.options.trim()
+          ? req.body.options.split(',').map((o: string) => o.trim()).filter(Boolean)
+          : [])
+    : (Array.isArray(field.options) ? field.options : []);
+
   const oldSnapshot = { ...field };
   const updated = {
     ...field,
     ...req.body,
     id: field.id,
-    field_key: req.body.field_name || req.body.field_key || field.field_key || field.field_name,
-    label: req.body.field_label || req.body.label || field.field_label || field.label,
-    is_required: req.body.required !== undefined ? Boolean(req.body.required) : field.required
+    entity: nextEntity,
+    entity_type: nextEntity,
+    field_name: nextKey,
+    field_key: nextKey,
+    field_label: nextLabel,
+    label: nextLabel,
+    options: nextOptions,
+    required: nextReq,
+    is_required: nextReq
   };
 
   db.update('custom_fields', f => f.id === id, () => updated);
@@ -6301,6 +6345,9 @@ router.get('/accounting/journals', (req: Request, res: Response) => {
   const result = entries.map(e => ({
     ...e,
     reference_id: e.reference_id || e.voucher_number || e.id,
+    custom_field_values: (e.custom_field_values && typeof e.custom_field_values === 'object' && !Array.isArray(e.custom_field_values))
+      ? e.custom_field_values
+      : {},
     lines: lines.filter(l => l.journal_entry_id === e.id).map(l => {
       const acc = accounts.find(a => a.id === l.account_id);
       return {
@@ -6327,7 +6374,8 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
     member_name,
     reference_type,
     reference_id,
-    reference_no
+    reference_no,
+    custom_field_values
   } = req.body;
 
   if (!lines || lines.length < 2) {
@@ -6396,6 +6444,12 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
 
   const finalRefId = reference_id || reference_no || req.body.ref_no || (resolvedMemberId ? `MEM-${resolvedMemberId}` : voucherNo) || jvId;
 
+  const sanitizedCustomFields = (custom_field_values && typeof custom_field_values === 'object' && !Array.isArray(custom_field_values))
+    ? Object.fromEntries(
+        Object.entries(custom_field_values).filter(([k]) => !['__proto__', 'constructor', 'prototype'].includes(k))
+      )
+    : {};
+
   const entry = {
     id: jvId,
     voucher_number: voucherNo,
@@ -6411,6 +6465,7 @@ router.post('/accounting/manual-journal', (req: Request, res: Response) => {
     total_credit: totalCredit,
     period_id: targetPeriod?.id || 'period_current',
     status: 'Posted',
+    custom_field_values: sanitizedCustomFields,
     created_by: performed_by || 'Chief Accountant',
     posted_at: new Date().toISOString()
   };
@@ -6605,7 +6660,8 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
     reference_type,
     reference_id,
     reference_no,
-    voucher_type
+    voucher_type,
+    custom_field_values
   } = req.body;
 
   const nextPostingDate = String(posting_date || existing.posting_date || '').trim();
@@ -6717,6 +6773,15 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
     lines_count: oldLines.length
   };
 
+  const nextCustomFieldValues = (custom_field_values && typeof custom_field_values === 'object' && !Array.isArray(custom_field_values))
+    ? {
+        ...(existing.custom_field_values && typeof existing.custom_field_values === 'object' ? existing.custom_field_values : {}),
+        ...Object.fromEntries(
+          Object.entries(custom_field_values).filter(([k]) => !['__proto__', 'constructor', 'prototype'].includes(k))
+        )
+      }
+    : (existing.custom_field_values || {});
+
   const updatedEntry = {
     ...existing,
     voucher_type: voucherPrefix,
@@ -6730,6 +6795,7 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
     total_debit: totalDebit,
     total_credit: totalCredit,
     period_id: targetPeriod?.id || existing.period_id || 'period_current',
+    custom_field_values: nextCustomFieldValues,
     updated_by: actorName,
     updated_at: nowIso
   };
@@ -6784,6 +6850,87 @@ router.put(['/accounting/journals/:id', '/accounting/manual-journal/:id'], (req:
     data: {
       ...updatedEntry,
       lines: insertedLines
+    }
+  });
+});
+
+// Update Journal Voucher Custom Field Values (from Journal Custom Fields Inspector or Voucher Editor)
+router.put(['/accounting/journals/:id/custom-fields', '/accounting/manual-journal/:id/custom-fields'], (req: Request, res: Response) => {
+  const authHeader = String(req.headers['authorization'] || '');
+  if (!authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length === 0) {
+    return res.status(401).json({ success: false, error: 'Authentication required to update journal custom fields.' });
+  }
+
+  const reqUserId = String(req.headers['x-user-id'] || req.body?.user_id || '').trim();
+  const users = db.getTable('users') || [];
+  const actingUser = reqUserId ? users.find((u: any) => u.id === reqUserId) : null;
+  if (!actingUser || actingUser.active === false || Number(actingUser.active) === 0) {
+    return res.status(403).json({ success: false, error: 'Access denied. Valid active staff account required.' });
+  }
+
+  const targetId = String(req.params.id || '').trim();
+  const entries = db.getTable('journal_entries') || [];
+  const existing = entries.find((e: any) => e.id === targetId || e.voucher_number === targetId);
+  if (!existing) {
+    return res.status(404).json({ success: false, error: 'Journal entry not found.' });
+  }
+
+  if (String(existing.status || '').toLowerCase() === 'reversed') {
+    return res.status(400).json({ success: false, error: 'Reversed journal entries cannot be updated.' });
+  }
+
+  const incoming = req.body?.custom_field_values;
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    return res.status(422).json({ success: false, error: 'custom_field_values object is required.' });
+  }
+
+  const sanitizedIncoming = Object.fromEntries(
+    Object.entries(incoming).filter(([k]) => !['__proto__', 'constructor', 'prototype'].includes(k))
+  );
+  const oldCustom = existing.custom_field_values || {};
+  const mergedCustom = {
+    ...(oldCustom && typeof oldCustom === 'object' ? oldCustom : {}),
+    ...sanitizedIncoming
+  };
+
+  const actorName = String(actingUser.full_name || req.body?.performed_by || actingUser.username || 'Staff');
+  const updatedEntry = {
+    ...existing,
+    custom_field_values: mergedCustom,
+    updated_by: actorName,
+    updated_at: new Date().toISOString()
+  };
+
+  db.update('journal_entries', (e: any) => e.id === existing.id, () => updatedEntry);
+
+  const lines = (db.getTable('journal_lines') || []).filter((l: any) => l.journal_entry_id === existing.id);
+  const accounts = db.getTable('chart_of_accounts') || [];
+  const hydratedLines = lines.map((l: any) => {
+    const acc = accounts.find((a: any) => a.id === l.account_id);
+    return {
+      ...l,
+      reference_id: existing.reference_id || existing.voucher_number || existing.id,
+      account_code: acc?.code || acc?.account_code || '',
+      account_name: acc?.name || 'Account'
+    };
+  });
+
+  db.recordAudit(
+    `Journal Custom Fields Updated: ${existing.voucher_number}`,
+    oldCustom,
+    mergedCustom,
+    actorName,
+    req.body?.reason || `Updated custom field attributes for ${existing.voucher_number}`,
+    existing.branch_id,
+    actingUser.id
+  );
+
+  return res.json({
+    success: true,
+    message: `Custom field attributes for ${existing.voucher_number} saved successfully.`,
+    data: {
+      ...updatedEntry,
+      lines: hydratedLines
     }
   });
 });
@@ -7105,6 +7252,9 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
       total_credit: totalCredit,
       period_id: targetPeriod?.id || 'period_current',
       status: 'Posted',
+      custom_field_values: (item?.custom_field_values && typeof item.custom_field_values === 'object' && !Array.isArray(item.custom_field_values))
+        ? item.custom_field_values
+        : {},
       created_by: actorName,
       posted_at: nowIso
     };

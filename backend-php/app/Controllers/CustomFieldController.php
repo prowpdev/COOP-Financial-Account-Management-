@@ -17,17 +17,26 @@ class CustomFieldController extends BaseController
     }
     public function index(): never
     {
-        $this->success($this->config->getCustomFields());
+        $entity = $this->getQuery('entity') ?? $this->getQuery('entity_type');
+        $this->success($this->config->getCustomFields($entity));
     }
     public function store(): never
     {
         $data = $this->getRequestBody();
         $data['branch_id'] = $this->getCurrentUserBranchId();
-        $this->success($this->config->saveCustomField($data), 'Custom field saved successfully.', 201);
+        try {
+            $this->success($this->config->saveCustomField($data), 'Custom field saved successfully.', 201);
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage(), 422);
+        }
     }
     public function update(string $id): never
     {
-        $this->success($this->config->updateCustomField($id, $this->getRequestBody()), 'Custom field updated successfully.');
+        try {
+            $this->success($this->config->updateCustomField($id, $this->getRequestBody()), 'Custom field updated successfully.');
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage(), 422);
+        }
     }
     public function destroy(string $id): never
     {

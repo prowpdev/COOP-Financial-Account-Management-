@@ -32,7 +32,7 @@ class ConfigService
             'numbering_formats'             => $this->fetchAll('numbering_formats'),
             'approval_workflows'            => $this->fetchAll('approval_workflows'),
             'approval_rules'                => $this->fetchAll('approval_rules'),
-            'custom_fields'                 => $this->fetchAll('custom_fields'),
+            'custom_fields'                 => $this->getCustomFields(),
             'member_types'                  => $this->fetchAll('member_types'),
             'loan_products'                 => $this->fetchAll('loan_products'),
             'loan_product_versions'         => $this->fetchAll('loan_product_versions'),
@@ -656,9 +656,90 @@ class ConfigService
         return $this->fetchAll('approval_workflows');
     }
 
-    public function getCustomFields(): array
+    private function normalizeCustomFieldRow(array $row): array
     {
-        return $this->fetchAll('custom_fields');
+        $entityRaw = trim((string)($row['entity_type'] ?? $row['entity'] ?? 'Member'));
+        if (strcasecmp($entityRaw, 'journalentry') === 0 || strcasecmp($entityRaw, 'journal_entry') === 0) {
+            $entity = 'JournalEntry';
+        } elseif (strcasecmp($entityRaw, 'loan') === 0) {
+            $entity = 'Loan';
+        } elseif (strcasecmp($entityRaw, 'user') === 0) {
+            $entity = 'User';
+        } else {
+            $entity = strcasecmp($entityRaw, 'member') === 0 || $entityRaw === '' ? 'Member' : $entityRaw;
+        }
+
+        $fieldKey = (string)($row['field_key'] ?? $row['field_name'] ?? '');
+        $fieldLabel = (string)($row['label'] ?? $row['field_label'] ?? '');
+        $isRequired = !empty($row['is_required'] ?? $row['required']);
+        $rawOptions = $row['options'] ?? [];
+        if (is_string($rawOptions)) {
+            $trimmed = trim($rawOptions);
+            if ($trimmed === '') {
+                $options = [];
+            } else {
+                $decoded = json_decode($trimmed, true);
+                $options = is_array($decoded)
+                    ? array_values(array_map('strval', $decoded))
+                    : array_values(array_filter(array_map('trim', explode(',', $trimmed))));
+            }
+        } elseif (is_array($rawOptions)) {
+            $options = array_values(array_map('strval', $rawOptions));
+        } else {
+            $options = [];
+        }
+
+        return array_merge($row, [
+            'entity'        => $entity,
+            'entity_type'   => $entity,
+            'field_key'     => $fieldKey,
+            'field_name'    => $fieldKey,
+            'label'         => $fieldLabel,
+            'field_label'   => $fieldLabel,
+            'field_type'    => (string)($row['field_type'] ?? 'Text'),
+            'options'       => $options,
+            'is_required'   => $isRequired,
+            'required'      => $isRequired,
+            'active'        => isset($row['active']) ? (bool)$row['active'] : true,
+            'display_order' => (int)($row['display_order'] ?? 0),
+        ]);
+    }
+
+    private function normalizeCustomFieldEntityInput(?string $entity): string
+    {
+        $raw = trim((string)($entity ?? ''));
+        if ($raw === '' || strcasecmp($raw, 'member') === 0) {
+            return 'Member';
+        }
+        if (strcasecmp($raw, 'journalentry') === 0 || strcasecmp($raw, 'journal_entry') === 0 || strcasecmp($raw, 'journal') === 0) {
+            return 'JournalEntry';
+        }
+        if (strcasecmp($raw, 'loan') === 0) {
+            return 'Loan';
+        }
+        if (strcasecmp($raw, 'user') === 0) {
+            return 'User';
+        }
+        return $raw;
+    }
+
+    public function getCustomFields(?string $entityFilter = null): array
+    {
+        $rows = array_map(
+            fn(array $row): array => $this->normalizeCustomFieldRow($row),
+            $this->fetchAll('custom_fields')
+        );
+        usort($rows, static fn(array $a, array $b): int => ((int)($a['display_order'] ?? 0)) <=> ((int)($b['display_order'] ?? 0)));
+
+        if ($entityFilter !== null && trim($entityFilter) !== '') {
+            $normalizedFilter = $this->normalizeCustomFieldEntityInput($entityFilter);
+            $rows = array_values(array_filter(
+                $rows,
+                static fn(array $r): bool => strcasecmp((string)($r['entity'] ?? ''), $normalizedFilter) === 0
+            ));
+        }
+
+        return $rows;
     }
 
     public function deleteCustomField(string $id): bool
@@ -666,10 +747,35 @@ class ConfigService
         $stmt = $this->db->prepare("DELETE FROM custom_fields WHERE id = ?");
         return $stmt->execute([$id]);
     }
-    
+
     public function saveCustomField(array $data): array
     {
         $id = $data['id'] ?? ('cf_' . bin2hex(random_bytes(4)));
+        $label = trim((string)($data['label'] ?? $data['field_label'] ?? ''));
+        if ($label === '') {
+            throw new \InvalidArgumentException('Custom field label is required.');
+        }
+
+        $entity = $this->normalizeCustomFieldEntityInput($data['entity_type'] ?? $data['entity'] ?? 'Member');
+        $rawKey = trim((string)($data['field_key'] ?? $data['field_name'] ?? ''));
+        $fieldKey = $rawKey !== ''
+            ? $rawKey
+            : (trim((string)preg_replace('/[^a-z0-9]+/', '_', strtolower($label)), '_') ?: ('custom_' . mt_rand(100, 999)));
+
+        $optionsArr = $data['options'] ?? [];
+        if (is_string($optionsArr)) {
+            $decoded = json_decode($optionsArr, true);
+            $optionsArr = is_array($decoded)
+                ? $decoded
+                : array_values(array_filter(array_map('trim', explode(',', $optionsArr))));
+        }
+        if (!is_array($optionsArr)) {
+            $optionsArr = [];
+        }
+        $optionsJson = json_encode(array_values(array_map('strval', $optionsArr)), JSON_UNESCAPED_UNICODE);
+        $isRequired = !empty($data['is_required'] ?? $data['required']) ? 1 : 0;
+        $active = isset($data['active']) ? (int)(bool)$data['active'] : 1;
+        $displayOrder = isset($data['display_order']) ? (int)$data['display_order'] : 0;
 
         $sql = "
         INSERT INTO custom_fields (
@@ -708,38 +814,37 @@ class ConfigService
     ";
 
         $stmt = $this->db->prepare($sql);
-
-        // Convert options array to JSON for database storage
-        $options = $data['options'] ?? [];
-
-        if (is_array($options)) {
-            $options = json_encode($options, JSON_UNESCAPED_UNICODE);
-        }
-
         $stmt->execute([
             'id'            => $id,
-            'branch_id'      => $data['branch_id'],
-            'entity_type'   => $data['entity_type'] ?? 'member',
-            'field_key'     => $data['field_key'] ?? ('custom_' . mt_rand(100, 999)),
-            'label'         => $data['label'] ?? $data['field_label'] ?? 'Custom Field',
+            'branch_id'     => $data['branch_id'] ?? null,
+            'entity_type'   => $entity,
+            'field_key'     => $fieldKey,
+            'label'         => $label,
             'field_type'    => $data['field_type'] ?? 'Text',
-            'options'       => $options,
-            'is_required'   => !empty($data['is_required']) ? 1 : 0,
-            'active'        => isset($data['active']) ? (int) $data['active'] : 1,
-            'display_order' => isset($data['display_order'])
-                ? (int) $data['display_order']
-                : 0
+            'options'       => $optionsJson,
+            'is_required'   => $isRequired,
+            'active'        => $active,
+            'display_order' => $displayOrder
         ]);
 
-        return array_merge([
-            'id' => $id
-        ], $data, [
-            'field_key'     => $data['field_key'] ?? null,
-            'label'         => $data['label'] ?? $data['field_label'] ?? 'Custom Field',
-            'options'       => $data['options'] ?? [],
-            'active'        => isset($data['active']) ? (int) $data['active'] : 1,
-            'display_order' => isset($data['display_order']) ? (int) $data['display_order'] : 0
-        ]);
+        $saved = $this->db->prepare('SELECT * FROM custom_fields WHERE id = ? LIMIT 1');
+        $saved->execute([$id]);
+        $row = $saved->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            return $this->normalizeCustomFieldRow(array_merge($data, $row));
+        }
+
+        return $this->normalizeCustomFieldRow(array_merge($data, [
+            'id'            => $id,
+            'entity_type'   => $entity,
+            'field_key'     => $fieldKey,
+            'label'         => $label,
+            'field_type'    => $data['field_type'] ?? 'Text',
+            'options'       => $optionsArr,
+            'is_required'   => $isRequired,
+            'active'        => $active,
+            'display_order' => $displayOrder
+        ]));
     }
 
 
@@ -944,10 +1049,29 @@ class ConfigService
     }
     public function updateCustomField(string $id, array $data): array
     {
-        $options = $data['options'] ?? [];
-        if (is_array($options)) {
-            $options = json_encode($options, JSON_UNESCAPED_UNICODE);
+        $label = trim((string)($data['label'] ?? $data['field_label'] ?? ''));
+        if ($label === '') {
+            throw new \InvalidArgumentException('Custom field label is required.');
         }
+
+        $entity = $this->normalizeCustomFieldEntityInput($data['entity_type'] ?? $data['entity'] ?? 'Member');
+        $rawKey = trim((string)($data['field_key'] ?? $data['field_name'] ?? ''));
+        $fieldKey = $rawKey !== ''
+            ? $rawKey
+            : (trim((string)preg_replace('/[^a-z0-9]+/', '_', strtolower($label)), '_') ?: $id);
+
+        $optionsArr = $data['options'] ?? [];
+        if (is_string($optionsArr)) {
+            $decoded = json_decode($optionsArr, true);
+            $optionsArr = is_array($decoded)
+                ? $decoded
+                : array_values(array_filter(array_map('trim', explode(',', $optionsArr))));
+        }
+        if (!is_array($optionsArr)) {
+            $optionsArr = [];
+        }
+        $optionsJson = json_encode(array_values(array_map('strval', $optionsArr)), JSON_UNESCAPED_UNICODE);
+
         $stmt = $this->db->prepare("
         UPDATE custom_fields
         SET
@@ -964,18 +1088,19 @@ class ConfigService
 
         $stmt->execute([
             'id'            => $id,
-            'entity_type'   => $data['entity_type'] ?? $data['entity'] ?? 'Member',
-            'field_key'     => $data['field_key'] ?? $data['field_name'] ?? '',
-            'label'         => $data['label'] ?? $data['field_label'] ?? '',
+            'entity_type'   => $entity,
+            'field_key'     => $fieldKey,
+            'label'         => $label,
             'field_type'    => $data['field_type'] ?? 'Text',
-            'options'       => $options,
+            'options'       => $optionsJson,
             'is_required'   => !empty($data['is_required'] ?? $data['required']) ? 1 : 0,
             'active'        => isset($data['active']) ? (int)(bool)$data['active'] : 1,
             'display_order' => (int)($data['display_order'] ?? 0)
         ]);
 
-        $saved = $this->db->prepare('SELECT * FROM custom_fields WHERE id = ?');
+        $saved = $this->db->prepare('SELECT * FROM custom_fields WHERE id = ? LIMIT 1');
         $saved->execute([$id]);
-        return $saved->fetch(PDO::FETCH_ASSOC) ?: array_merge(['id' => $id], $data);
+        $record = $saved->fetch(PDO::FETCH_ASSOC);
+        return $this->normalizeCustomFieldRow($record ? array_merge($data, $record) : array_merge(['id' => $id], $data));
     }
 }

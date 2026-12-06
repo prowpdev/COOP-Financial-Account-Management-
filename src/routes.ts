@@ -29,6 +29,7 @@ const TAB_PATHS: Record<TabKey, string> = {
   members: '/members',
   member_profile: '/members/profile',
   member_fields: '/members/fields',
+  journal_fields: '/journal-fields',
   user_documents: '/user-documents',
   board_resolutions: '/board-resolutions',
   user_profile: '/user-profile',
@@ -114,6 +115,8 @@ const LEGACY_TAB_PATHS: Partial<Record<string, TabKey>> = {
   members: 'members',
   member_profile: 'member_profile',
   member_fields: 'member_fields',
+  journal_fields: 'journal_fields',
+  journal_custom_fields: 'journal_fields',
   user_documents: 'user_documents',
   board_resolutions: 'board_resolutions',
   user_profile: 'user_profile',
@@ -181,6 +184,9 @@ export const resolveAppRoute = (
   }
 
   if (parts[0] === 'accounting') {
+    if (parts[1] === 'fields') {
+      return { tab: 'journal_fields' };
+    }
     if (parts[1] === 'gl' && parts[2]) {
       return {
         tab: 'accounting',

@@ -266,7 +266,8 @@ export const MemberCustomFieldsModule: React.FC<MemberCustomFieldsModuleProps> =
 
   // Filter custom fields
   const memberFields = customFields.filter(f => {
-    if (selectedEntity !== 'All' && (f.entity || 'Member') !== selectedEntity) return false;
+    const ent = String(f.entity || f.entity_type || 'Member').trim();
+    if (selectedEntity !== 'All' && ent.toLowerCase() !== selectedEntity.toLowerCase()) return false;
     const label = (f.label || f.field_label || '').toLowerCase();
     const key = (f.field_key || f.field_name || '').toLowerCase();
     const q = searchTerm.toLowerCase();
@@ -274,9 +275,9 @@ export const MemberCustomFieldsModule: React.FC<MemberCustomFieldsModuleProps> =
   });
 
   // Calculate statistics
-  const totalFields = customFields.filter(f => (f.entity || 'Member') === 'Member').length;
+  const totalFields = customFields.filter(f => String(f.entity || f.entity_type || 'Member').trim().toLowerCase() === 'member').length;
   const tinFieldConfigured = customFields.some(
-    f => (f.field_key === 'tin_number' || f.field_name === 'tin_number' || (f.label || f.field_label || '').toLowerCase().includes('tin'))
+    f => String(f.entity || f.entity_type || 'Member').trim().toLowerCase() === 'member' && (f.field_key === 'tin_number' || f.field_name === 'tin_number' || (f.label || f.field_label || '').toLowerCase().includes('tin'))
   );
   const membersWithTin = members.filter(
     m => Boolean(m.tin_number || m.tin || m.custom_field_values?.tin_number)
@@ -710,7 +711,16 @@ export const MemberCustomFieldsModule: React.FC<MemberCustomFieldsModuleProps> =
                           className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
                         >
                           <option value="">Select option...</option>
-                         {(f.options ? JSON.parse(f.options) : []).map((opt: string) => (
+                          {(Array.isArray(f.options)
+                            ? f.options
+                            : (() => {
+                                try {
+                                  return f.options ? JSON.parse(f.options) : [];
+                                } catch {
+                                  return [];
+                                }
+                              })()
+                          ).map((opt: string) => (
                             <option key={opt} value={opt}>
                               {opt}
                             </option>

@@ -13,25 +13,35 @@ import {
   FileText
 } from 'lucide-react';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
-import { JournalEntry, Branch, Account } from '../../types';
+import { JournalEntry, Branch, Account, CustomField } from '../../types';
 
 interface CashReceiptJournalProps {
   journals: JournalEntry[];
   branches: Branch[];
   accounts: Account[];
+  customFields?: CustomField[];
   selectedBranch: string;
   onSelectBranch: (branchId: string) => void;
   onNewReceipt: () => void;
+  onViewVoucher?: (entry: JournalEntry) => void;
   onEditJournal?: (entry: JournalEntry) => void;
 }
+
+const formatCustomVal = (val: any): string => {
+  if (val === undefined || val === null || val === '') return '';
+  if (typeof val === 'object') return val.name || val.fileName || val.label || (val.url ? 'Attached File' : '');
+  return String(val);
+};
 
 export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
   journals,
   branches,
   accounts,
+  customFields = [],
   selectedBranch,
   onSelectBranch,
   onNewReceipt,
+  onViewVoucher,
   onEditJournal
 }) => {
   const [dateFilter, setDateFilter] = useState('');
@@ -223,7 +233,23 @@ export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
       align: 'center',
       sortable: true,
       badgeColor: () => 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-    }
+    },
+    ...customFields.map((cf): ExcelColumn<JournalEntry> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '150px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomVal(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const text = formatCustomVal(item.custom_field_values?.[key]);
+          return text ? <span className="text-xs text-slate-200">{text}</span> : <span className="text-slate-600">-</span>;
+        }
+      };
+    })
   ];
 
   return (
@@ -316,6 +342,7 @@ export const CashReceiptJournal: React.FC<CashReceiptJournalProps> = ({
         columns={columns}
         defaultSortKey="posting_date"
         defaultSortDir="desc"
+        onRowClick={onViewVoucher}
         onRowEdit={onEditJournal}
       />
     </div>
