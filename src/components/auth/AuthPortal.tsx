@@ -53,6 +53,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   // Staff Login fields
   const [staffIdentifier, setStaffIdentifier] = useState("");
   const [staffPassword, setStaffPassword] = useState("");
+  const [staffRegPasswordConfirm, setStaffRegPasswordConfirm] = useState("");
 
   // Staff Register fields
   const [staffFullName, setStaffFullName] = useState("");
@@ -99,8 +100,9 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   };
 
  const LoadBranches = async () => {
-  const res = await axios.get(`${apiEndpoint}public/branches`);
-  return res.data.data;
+  // const res = await axios.get(`${apiEndpoint}public/branches`);
+  const res = await api.getPublicBranches();
+  return res.data;
 };
 
 
@@ -150,15 +152,16 @@ const handleCreateCoop = async (e: React.FormEvent<HTMLFormElement>) => {
   setBranchFormResponseMessage("");
 
 try {
-  const res = await axios.post(
-    `${apiEndpoint}public/cooperative/create`,
-    newCooperative
-  );
+  // const res = await axios.post(`${apiEndpoint}public/cooperative/create`,newCooperative);
+  const res = await api.CreateCoop(newCooperative);
+  // console.log(res);
+  // return;
+  
 
-  if (res.data.success) {
+  if (res.success) {
     setBranchFormResponse(true);
     setBranchFormResponseMessage(
-      res.data.message || "Cooperative created successfully."
+      res.message || "Cooperative created successfully."
     );
 
     setErrorMessage("");
@@ -221,20 +224,18 @@ const handleCreate = async (e: React.FormEvent) => {
   setBranchFormResponseMessage("");
 
   try {
-    const res = await axios.post(
-      `${apiEndpoint}public/branch`,
-      newBranch
-    );
+    // const res = await axios.post(`${apiEndpoint}public/branch`,newBranch);
+    const res = await api.CreateBranch(newBranch);
 
-    if (res.data.success) {
+    if (res.success) {
       setBranchFormResponse(true);
       setBranchFormResponseMessage(
-        res.data.message || "Branch created successfully."
+        res.message || "Branch created successfully."
       );
     } else {
       setErrorMessage(
         res.data.error ||
-        res.data.message ||
+        res.message ||
         "Failed to create branch."
       );
     }
@@ -307,7 +308,19 @@ const getErrorMessage = (error: unknown): string => {
       setIsLoading(false);
     }
   };
+ const [isConfirmedRegPass, setIsConfirmedRegPass] = useState<boolean | null>(null);
 
+  const handleVerifyRegPassword = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const value = e.target.value;
+
+    setStaffRegPasswordConfirm(value);
+
+    setIsConfirmedRegPass(
+      value.length > 0 && value === staffRegPassword
+    );
+  };
   const handleStaffRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
@@ -1144,7 +1157,7 @@ const getErrorMessage = (error: unknown): string => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1  gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
                         Email Address
@@ -1159,6 +1172,9 @@ const getErrorMessage = (error: unknown): string => {
                       />
                     </div>
 
+                    
+                  </div>
+                  <div className="password">
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
                         Password
@@ -1173,7 +1189,44 @@ const getErrorMessage = (error: unknown): string => {
                       />
                     </div>
                   </div>
-
+                  <div className="confirm-password">                   
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Confirm Password
+                      </label>
+                      <input
+                        type="text"
+                        value={staffRegPasswordConfirm}
+                        onChange={handleVerifyRegPassword}
+                        placeholder="Minimum 6 characters"
+                        required
+                        className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    {isConfirmedRegPass !== null && staffRegPasswordConfirm.length > 0 && (
+                      <div
+                        className={`my-2 flex items-center gap-2 rounded-lg  px-3 py-2
+                          text-[10px] transition-all duration-200
+                          ${
+                            isConfirmedRegPass
+                              ? " text-green-700 hidden"
+                              : "text-red-600"
+                          }`}
+                      >
+                        {isConfirmedRegPass ? (
+                          <>
+                            <CheckCircle2 size={5} className="shrink-0" />
+                            <span className="font-medium">Passwords match</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle size={17} className="shrink-0" />
+                            <span className="font-medium">Passwords do not match</span>
+                          </>
+                        )}
+                      </div>
+                    )} 
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="hidden">
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -1235,10 +1288,11 @@ const getErrorMessage = (error: unknown): string => {
                     </select>
                     </div>
                   </div>
-
+                      
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isLoading || isConfirmedRegPass !== true}
+                
                     className="w-full mt-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 shadow-lg cursor-pointer disabled:opacity-50"
                   >
                     {isLoading ? (
@@ -1397,7 +1451,7 @@ const getErrorMessage = (error: unknown): string => {
                         className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
-                    <div>
+                    <div >
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
                         Email Address
                       </label>

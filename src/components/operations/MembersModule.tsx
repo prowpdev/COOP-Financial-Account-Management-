@@ -899,7 +899,14 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                         const fieldKey = cf.field_key || cf.field_name || '';
                         const isRequired = Number(cf.is_required) === 1 || Boolean(cf.required);
                         const fieldType = cf.field_type;
-                        const options = cf.field_type === 'Dropdown' ? (Array.isArray(cf.options) ? cf.options : []) : [];
+                       const options: string[] = cf.field_type === "Dropdown" ? Array.isArray(cf.options) ? cf.options: (() => {
+                              try {
+                                return JSON.parse(cf.options || "[]");
+                              } catch {
+                                return [];
+                              }
+                            })()
+                        : [];
 
                         return (
                           <div key={cf.id}>
@@ -920,9 +927,11 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                                 className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
                               >
                                 <option value="">Select option...</option>
-                                {options.map((opt: string) => (
-                                  <option key={opt} value={opt}>{opt}</option>
-                                ))}
+                               {options.map((opt: string) => (
+  <option key={opt} value={opt}>
+    {opt}
+  </option>
+))}
                               </select>
                             ) :fieldType === 'File' ?(
                               <input

@@ -478,7 +478,7 @@ export const ShareCapitalModule: React.FC<ShareCapitalModuleProps> = ({
               setPayAmount(1000);
             }}
             title="Post Share Capital Payment"
-            className="flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold cursor-pointer shadow transition"
+            className="hidden deposit-btn flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold cursor-pointer shadow transition"
           >
             <Coins className="w-3 h-3" />
             <span>Deposit</span>

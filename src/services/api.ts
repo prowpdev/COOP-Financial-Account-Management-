@@ -199,6 +199,16 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit, retri
 }
 
 export const api = {
+  //public branches
+  getPublicBranches: async () => fetchApi<{ success: boolean; data: any }>('/public/branches'),
+  CreateCoop: async (newCooperative: any) => fetchApi<{ message:string, success: boolean; data: any }>('/public/cooperative/create',{
+    method: 'POST',
+    body: JSON.stringify(newCooperative)
+  }),
+  CreateBranch: async (newBranch: any) => fetchApi<{ message:string, success: boolean; data: any }>('/public/branch',{
+    method: 'POST',
+    body: JSON.stringify(newBranch)
+  }),
   // Seeders
   LoadSeeders: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/database/seeder', { method: 'GET' });

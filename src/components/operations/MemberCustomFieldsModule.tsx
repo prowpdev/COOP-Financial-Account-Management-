@@ -174,6 +174,8 @@ export const MemberCustomFieldsModule: React.FC<MemberCustomFieldsModuleProps> =
         });
         showNotice('success', `Custom field "${fieldForm.field_label}" updated successfully.`);
       } else {
+        // console.log(currentUser.branch_id);
+        // return;
         await api.createCustomField({
           entity: 'Member',
           field_label: fieldForm.field_label,
@@ -708,7 +710,7 @@ export const MemberCustomFieldsModule: React.FC<MemberCustomFieldsModuleProps> =
                           className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
                         >
                           <option value="">Select option...</option>
-                          {(f.options || []).map(opt => (
+                         {(f.options ? JSON.parse(f.options) : []).map((opt: string) => (
                             <option key={opt} value={opt}>
                               {opt}
                             </option>

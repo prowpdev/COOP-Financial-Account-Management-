@@ -279,7 +279,10 @@ useEffect(() => {
                   {coopData?.name || 'Cooperative ERP system'}
                 </span>
                 <span className="hidden lg:inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold border border-emerald-500/30 shrink-0">
-                 {coopData?.id}
+                 Cooperative Id: {coopData?.id}
+                </span>
+                <span className="hidden lg:inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold border border-emerald-500/30 shrink-0">
+                 Branch Id: {currentUser.branch_id}
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] text-slate-400 font-medium truncate">
