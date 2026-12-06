@@ -21,7 +21,9 @@ class CustomFieldController extends BaseController
     }
     public function store(): never
     {
-        $this->success($this->config->saveCustomField($this->getRequestBody()), 'Custom field saved successfully.', 201);
+        $data = $this->getRequestBody();
+        $data['branch_id'] = $this->getCurrentUserBranchId();
+        $this->success($this->config->saveCustomField($data), 'Custom field saved successfully.', 201);
     }
     public function update(string $id): never
     {

@@ -674,6 +674,7 @@ class ConfigService
         $sql = "
         INSERT INTO custom_fields (
             id,
+            branch_id,
             entity_type,
             field_key,
             label,
@@ -685,6 +686,7 @@ class ConfigService
         )
         VALUES (
             :id,
+            :branch_id,
             :entity_type,
             :field_key,
             :label,
@@ -716,6 +718,7 @@ class ConfigService
 
         $stmt->execute([
             'id'            => $id,
+            'branch_id'      => $data['branch_id'],
             'entity_type'   => $data['entity_type'] ?? 'member',
             'field_key'     => $data['field_key'] ?? ('custom_' . mt_rand(100, 999)),
             'label'         => $data['label'] ?? $data['field_label'] ?? 'Custom Field',

@@ -387,7 +387,7 @@ class AuthController extends BaseController
 
             $this->json([
                 'success' => true,
-                'message' => "Welcome toERP System - web application Your Member No is {$memberNo}.",
+                'message' => "Welcome to ERP System - web application Your Member No is {$memberNo}.",
                 'data' => [
                     'member' => $newMember,
                     'token' => $token,
