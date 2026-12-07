@@ -44,6 +44,18 @@ export interface ExcelColumn<T> {
   render?: (value: any, item: T, rowIndex: number) => React.ReactNode;
 }
 
+export type ExcelGridCellValue =
+  | { type: 'text'; title: string; description: string }
+  | { type: 'account'; accountId: string }
+  | { type: 'total' };
+
+export interface ExcelGridAccountOption {
+  id: string;
+  code: string;
+  name: string;
+  balance: number;
+}
+
 export interface ExcelGridTableProps<T> {
   data: T[];
   columns: ExcelColumn<T>[];
@@ -52,8 +64,11 @@ export interface ExcelGridTableProps<T> {
   exportFileName?: string;
   getRowId?: (item: T, index: number) => string;
   onRowClick?: (item: T) => void;
+  onRowView?: (item: T) => void;
   onRowEdit?: (item: T) => void;
   onRowDelete?: (item: T) => Promise<void> | void;
+  onRowMove?: (item: T, direction: 'up' | 'down') => void;
+  onColumnDelete?: (columnKey: string) => void;
   onCellEdit?: (item: T, columnKey: string, newValue: any) => Promise<void> | void;
   defaultSortKey?: string;
   defaultSortDir?: 'asc' | 'desc';
@@ -61,10 +76,17 @@ export interface ExcelGridTableProps<T> {
   defaultPageSize?: number | 'all';
   enablePagination?: boolean;
   onCustomExport?: () => void;
+  exportValue?: (value: any, item: T, column: ExcelColumn<T>, rowIndex: number) => string | number | null | undefined;
+  exportRowFilter?: (item: T) => boolean;
+  footerRows?: T[];
   toolbarExtra?: React.ReactNode;
   emptyMessage?: string;
   isLoading?: boolean;
   readOnly?: boolean;
+  cellTypeOptions?: {
+    accounts: ExcelGridAccountOption[];
+    onChange: (item: T, columnKey: string, value: ExcelGridCellValue) => Promise<void> | void;
+  };
 }
 
 export function ExcelGridTable<T extends Record<string, any>>({
@@ -75,8 +97,11 @@ export function ExcelGridTable<T extends Record<string, any>>({
   exportFileName = 'coopflex_export',
   getRowId = (item, idx) => item.id || `row_${idx}`,
   onRowClick,
+  onRowView,
   onRowEdit,
   onRowDelete,
+  onRowMove,
+  onColumnDelete,
   onCellEdit,
   defaultSortKey,
   defaultSortDir = 'asc',
@@ -84,10 +109,14 @@ export function ExcelGridTable<T extends Record<string, any>>({
   defaultPageSize = 25,
   enablePagination = true,
   onCustomExport,
+  exportValue,
+  exportRowFilter,
+  footerRows = [],
   toolbarExtra,
   emptyMessage = 'No matching records found in this view',
   isLoading = false,
-  readOnly = false
+  readOnly = false,
+  cellTypeOptions
 }: ExcelGridTableProps<T>) {
   // View states
   const [viewMode, setViewMode] = useState<'excel' | 'modern'>('excel');
@@ -130,6 +159,13 @@ export function ExcelGridTable<T extends Record<string, any>>({
   } | null>(null);
   const [editInputVal, setEditInputVal] = useState<string>('');
   const [isSavingCell, setIsSavingCell] = useState(false);
+  const [cellTypeEditor, setCellTypeEditor] = useState<{
+    rowId: string;
+    colKey: string;
+    step: 'type' | 'text' | 'account';
+    title: string;
+    description: string;
+  } | null>(null);
 
   // Toast notification
   const [toastMsg, setToastMsg] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -146,6 +182,14 @@ export function ExcelGridTable<T extends Record<string, any>>({
     if (col.accessor) return col.accessor(item);
     return item[col.key];
   };
+
+  const getExportVal = (item: T, col: ExcelColumn<T>, rowIndex: number) => {
+    const value = getVal(item, col);
+    return exportValue ? exportValue(value, item, col, rowIndex) : value;
+  };
+
+  const getExportRows = () =>
+    [...(exportRowFilter ? processedData.filter(exportRowFilter) : processedData), ...footerRows];
 
   // Filtered & Sorted columns
   const activeCols = useMemo(() => {
@@ -185,7 +229,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
     // Sorting
     if (sortKey) {
       const col = columns.find(c => c.key === sortKey);
-      if (col) {
+      if (col && col.sortable !== false) {
         result.sort((a, b) => {
           const valA = getVal(a, col);
           const valB = getVal(b, col);
@@ -206,6 +250,11 @@ export function ExcelGridTable<T extends Record<string, any>>({
 
     return result;
   }, [data, columns, searchQuery, columnFilters, sortKey, sortDir]);
+
+  const getExportRowIndex = (item: T) => {
+    const dataIndex = processedData.indexOf(item);
+    return dataIndex >= 0 ? dataIndex : processedData.length + footerRows.indexOf(item);
+  };
 
   // Pagination & Rows Per Page State
   const [pageSize, setPageSize] = useState<number | 'all'>(defaultPageSize);
@@ -274,16 +323,17 @@ export function ExcelGridTable<T extends Record<string, any>>({
 
   // Export to CSV
   const handleExportCSV = () => {
-    if (processedData.length === 0) {
+    const exportRows = getExportRows();
+    if (exportRows.length === 0) {
       showToast('No data to export');
       return;
     }
 
     const headers = activeCols.map(c => `"${c.header.replace(/"/g, '""')}"`).join(',');
-    const rows = processedData.map(item => {
+    const rows = exportRows.map(item => {
       return activeCols
         .map(col => {
-          const val = getVal(item, col);
+          const val = getExportVal(item, col, getExportRowIndex(item));
           if (val === null || val === undefined) return '""';
           return `"${String(val).replace(/"/g, '""')}"`;
         })
@@ -299,22 +349,23 @@ export function ExcelGridTable<T extends Record<string, any>>({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showToast(`Exported ${processedData.length} rows to CSV!`);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${exportRows.length} rows to CSV!`);
   };
 
   // Copy to Clipboard formatted for Excel (TSV)
   const handleCopyToClipboard = async () => {
-    if (processedData.length === 0) {
+    const exportRows = getExportRows();
+    if (exportRows.length === 0) {
       showToast('No data to copy');
       return;
     }
 
     const headers = activeCols.map(c => c.header).join('\t');
-    const rows = processedData.map(item => {
+    const rows = exportRows.map(item => {
       return activeCols
         .map(col => {
-          const val = getVal(item, col);
+          const val = getExportVal(item, col, getExportRowIndex(item));
           if (val === null || val === undefined) return '';
           return String(val).replace(/[\t\n\r]/g, ' ');
         })
@@ -324,7 +375,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
     const tsvContent = [headers, ...rows].join('\n');
     try {
       await navigator.clipboard.writeText(tsvContent);
-      showToast(`Copied ${processedData.length} rows to clipboard! Ready to paste into Excel (Ctrl+V)`);
+      showToast(`Copied ${exportRows.length} rows to clipboard! Ready to paste into Excel (Ctrl+V)`);
     } catch (err) {
       showToast('Clipboard access denied');
     }
@@ -343,6 +394,49 @@ export function ExcelGridTable<T extends Record<string, any>>({
   // Formatting helpers
   const formatCellDisplay = (val: any, col: ExcelColumn<T>, item: T, rowIndex: number) => {
     if (col.render) return col.render(val, item, rowIndex);
+
+    if (cellTypeOptions) {
+      const cellValue = val as ExcelGridCellValue | null;
+      if (!cellValue) {
+        return <span className="text-slate-500 italic"></span>;
+      }
+
+      if (cellValue.type === 'text') {
+        return (
+          <div className="space-y-0.5 whitespace-pre-wrap">
+            {cellValue.title && <div className="font-semibold text-slate-100">{cellValue.title}</div>}
+            {cellValue.description && <div className="text-slate-400">{cellValue.description}</div>}
+          </div>
+        );
+      }
+
+      if (cellValue.type === 'account') {
+        const account = cellTypeOptions.accounts.find(option => option.id === cellValue.accountId);
+        if (!account) return <span className="text-rose-300">GL account unavailable</span>;
+        return (
+          <div className="flex flex-col items-start">
+            <span className="text-[10px] text-slate-400">{account.code} · {account.name}</span>
+            <span className="font-mono font-semibold text-emerald-300">
+              {new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(account.balance)}
+            </span>
+          </div>
+        );
+      }
+
+      if (cellValue.type === 'total') {
+        const total = processedData.slice(0, rowIndex).reduce((sum, previousItem, previousIndex) => {
+          return sum + getCellBuilderAmount(previousItem, col, previousIndex);
+        }, 0);
+        return (
+          <div className="flex flex-col items-start">
+            <span className="text-[10px] uppercase tracking-wide text-slate-400">Total</span>
+            <span className="font-mono font-bold text-emerald-300">
+              {new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(total)}
+            </span>
+          </div>
+        );
+      }
+    }
 
     if (val === null || val === undefined || val === '') {
       return <span className="text-slate-600 italic">-</span>;
@@ -394,6 +488,20 @@ export function ExcelGridTable<T extends Record<string, any>>({
     }
   };
 
+  const getCellBuilderAmount = (item: T, col: ExcelColumn<T>, rowIndex: number): number => {
+    if (!cellTypeOptions) return 0;
+    const value = getVal(item, col) as ExcelGridCellValue | null;
+    if (value?.type === 'account') {
+      return cellTypeOptions.accounts.find(account => account.id === value.accountId)?.balance || 0;
+    }
+    if (value?.type === 'total') {
+      return processedData.slice(0, rowIndex).reduce((sum, previousItem, previousIndex) => {
+        return sum + getCellBuilderAmount(previousItem, col, previousIndex);
+      }, 0);
+    }
+    return 0;
+  };
+
   // Convert column index into Excel Letter (0 -> A, 1 -> B, 25 -> Z, 26 -> AA)
   const getExcelColLetter = (index: number) => {
     let letter = '';
@@ -426,6 +534,22 @@ export function ExcelGridTable<T extends Record<string, any>>({
       showToast(`Failed to update: ${err.message || err}`, 'error');
     } finally {
       setIsSavingCell(false);
+    }
+  };
+
+  const handleCommitCellType = async (item: T, colKey: string, value: ExcelGridCellValue) => {
+    if (!cellTypeOptions) return;
+    try {
+      await cellTypeOptions.onChange(item, colKey, value);
+      setActiveCell(current =>
+        current?.rawItem === item && current.colKey === colKey
+          ? { ...current, value }
+          : current
+      );
+      setCellTypeEditor(null);
+      showToast('Cell updated successfully.');
+    } catch (err: any) {
+      showToast(`Failed to update cell: ${err.message || err}`, 'error');
     }
   };
 
@@ -661,7 +785,11 @@ export function ExcelGridTable<T extends Record<string, any>>({
           {activeCell ? (
             <div className="flex items-center space-x-2 text-slate-300 truncate">
               <span className="text-slate-500 font-sans text-[11px]">[{activeCell.colHeader}]:</span>
-              <span className="text-white font-mono truncate">{String(activeCell.value ?? '')}</span>
+              <span className="text-white font-mono truncate">
+                {cellTypeOptions && activeCell.value && typeof activeCell.value === 'object'
+                  ? (activeCell.value as ExcelGridCellValue).type
+                  : String(activeCell.value ?? '')}
+              </span>
             </div>
           ) : (
             <span className="text-slate-600 italic text-[11px] font-sans">
@@ -749,6 +877,21 @@ export function ExcelGridTable<T extends Record<string, any>>({
                       }`}
                     >
                       <span className="font-bold text-slate-200">{col.header}</span>
+                      {onColumnDelete && (
+                        <button
+                          type="button"
+                          title={columns.length > 1 ? `Delete ${col.header} column` : 'At least one column is required'}
+                          aria-label={`Delete ${col.header} column`}
+                          disabled={columns.length <= 1}
+                          onClick={event => {
+                            event.stopPropagation();
+                            onColumnDelete(col.key);
+                          }}
+                          className="rounded p-1 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                       {col.sortable !== false && (
                         <span className="text-slate-500">
                           {isSorted ? (
@@ -766,7 +909,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                   </th>
                 );
               })}
-              {(onRowDelete || onRowEdit) && (
+              {(onRowDelete || onRowEdit || onRowMove || onRowView) && (
                 <th className="py-2.5 px-3 text-xs font-bold tracking-wider text-slate-200 text-center">
                   Actions
                 </th>
@@ -797,7 +940,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                     />
                   </th>
                 ))}
-                {(onRowDelete || onRowEdit) && <th className="p-1" />}
+                {(onRowDelete || onRowEdit || onRowMove || onRowView) && <th className="p-1" />}
               </tr>
             )}
           </thead>
@@ -807,7 +950,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
             {isLoading ? (
               <tr>
                 <td
-                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit ? 1 : 0)}
+                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit || onRowMove || onRowView ? 1 : 0)}
                   className="py-16 text-center text-slate-400"
                 >
                   <div className="flex flex-col items-center justify-center space-y-2">
@@ -819,7 +962,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
             ) : processedData.length === 0 ? (
               <tr>
                 <td
-                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit ? 1 : 0)}
+                  colSpan={activeCols.length + (viewMode === 'excel' ? 1 : 0) + (onRowDelete || onRowEdit || onRowMove || onRowView ? 1 : 0)}
                   className="py-16 text-center text-slate-400"
                 >
                   <div className="flex flex-col items-center justify-center space-y-1">
@@ -832,6 +975,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
               paginatedData.map((item, localIndex) => {
                 const rowIndex = isAll ? localIndex : (safeCurrentPage - 1) * numericPageSize + localIndex;
                 const rowId = getRowId(item, rowIndex);
+                const sourceIndex = data.indexOf(item);
                 const isSelectedRow = activeCell?.rowIndex === rowIndex;
 
                 return (
@@ -880,6 +1024,16 @@ export function ExcelGridTable<T extends Record<string, any>>({
                               value: val,
                               rawItem: item
                             });
+                            if (cellTypeOptions && !readOnly) {
+                              const currentCell = val as ExcelGridCellValue | null;
+                              setCellTypeEditor({
+                                rowId,
+                                colKey: col.key,
+                                step: 'type',
+                                title: currentCell?.type === 'text' ? currentCell.title : '',
+                                description: currentCell?.type === 'text' ? currentCell.description : ''
+                              });
+                            }
                           }}
                           onDoubleClick={() => {
                             if (col.editable && onCellEdit && !readOnly) {
@@ -905,7 +1059,107 @@ export function ExcelGridTable<T extends Record<string, any>>({
                               : ''
                           }`}
                         >
-                          {isCellEditing ? (
+                          {cellTypeEditor?.rowId === rowId && cellTypeEditor.colKey === col.key ? (
+                            <div className="min-w-52 space-y-2 text-left" onClick={e => e.stopPropagation()}>
+                              {cellTypeEditor.step === 'type' && (
+                                <select
+                                  autoFocus
+                                  aria-label="Cell content type"
+                                  defaultValue=""
+                                  onChange={event => {
+                                    const selectedType = event.target.value;
+                                    if (selectedType === 'text') {
+                                      setCellTypeEditor(current => current ? { ...current, step: 'text' } : current);
+                                    } else if (selectedType === 'account') {
+                                      setCellTypeEditor(current => current ? { ...current, step: 'account' } : current);
+                                    } else if (selectedType === 'total') {
+                                      void handleCommitCellType(item, col.key, { type: 'total' });
+                                    }
+                                  }}
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                >
+                                  <option value="" disabled>Choose cell content...</option>
+                                  <option value="text">Text</option>
+                                  <option value="account">Select GL account</option>
+                                  <option value="total">Total (sum above)</option>
+                                </select>
+                              )}
+                              {cellTypeEditor.step === 'text' && (
+                                <>
+                                  <input
+                                    autoFocus
+                                    aria-label="Cell title"
+                                    placeholder="Title"
+                                    value={cellTypeEditor.title}
+                                    onChange={event =>
+                                      setCellTypeEditor(current => current ? { ...current, title: event.target.value } : current)
+                                    }
+                                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                  />
+                                  <textarea
+                                    aria-label="Cell description"
+                                    placeholder="Description"
+                                    value={cellTypeEditor.description}
+                                    onChange={event =>
+                                      setCellTypeEditor(current => current ? { ...current, description: event.target.value } : current)
+                                    }
+                                    rows={2}
+                                    className="w-full resize-y rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                  />
+                                  <div className="flex justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setCellTypeEditor(null)}
+                                      className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCommitCellType(item, col.key, {
+                                          type: 'text',
+                                          title: cellTypeEditor.title,
+                                          description: cellTypeEditor.description
+                                        })
+                                      }
+                                      className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white"
+                                    >
+                                      Save
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                              {cellTypeEditor.step === 'account' && (
+                                <select
+                                  autoFocus
+                                  aria-label="GL account"
+                                  defaultValue=""
+                                  onChange={event => {
+                                    if (event.target.value) {
+                                      void handleCommitCellType(item, col.key, {
+                                        type: 'account',
+                                        accountId: event.target.value
+                                      });
+                                    }
+                                  }}
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                >
+                                  <option value="" disabled>
+                                    {cellTypeOptions.accounts.length ? 'Select GL account...' : 'No GL accounts available'}
+                                  </option>
+                                  {cellTypeOptions.accounts.map(account => (
+                                    <option key={account.id} value={account.id}>
+                                      {account.code} · {account.name} ({new Intl.NumberFormat('en-PH', {
+                                        style: 'currency',
+                                        currency: 'PHP'
+                                      }).format(account.balance)})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          ) : isCellEditing ? (
                             <div className="flex items-center space-x-1" onClick={e => e.stopPropagation()}>
                               <input
                                 autoFocus
@@ -945,9 +1199,54 @@ export function ExcelGridTable<T extends Record<string, any>>({
                         </td>
                       );
                     })}
-                    {(onRowDelete || onRowEdit) && (
+                    {(onRowDelete || onRowEdit || onRowMove || onRowView) && (
                       <td className={`${rowHeightClass} text-center`}>
                         <div className="inline-flex items-center justify-center space-x-1">
+                          {onRowView && (
+                            <button
+                              type="button"
+                              title="View report"
+                              aria-label="View report"
+                              onClick={event => {
+                                event.stopPropagation();
+                                onRowView(item);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-600 hover:text-white"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>View</span>
+                            </button>
+                          )}
+                          {onRowMove && (
+                            <>
+                              <button
+                                type="button"
+                                title="Move row up"
+                                aria-label="Move row up"
+                                disabled={sourceIndex <= 0}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  onRowMove(item, 'up');
+                                }}
+                                className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-30"
+                              >
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Move row down"
+                                aria-label="Move row down"
+                                disabled={sourceIndex < 0 || sourceIndex >= data.length - 1}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  onRowMove(item, 'down');
+                                }}
+                                className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-30"
+                              >
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                           {onRowEdit && (
                             <button
                               type="button"
@@ -992,6 +1291,39 @@ export function ExcelGridTable<T extends Record<string, any>>({
               })
             )}
           </tbody>
+          {!isLoading && footerRows.length > 0 && (
+            <tfoot className="border-t-2 border-emerald-700/70 bg-slate-950/90">
+              {footerRows.map((item, footerIndex) => {
+                const rowIndex = processedData.length + footerIndex;
+                return (
+                  <tr key={`footer-${getRowId(item, rowIndex)}`} className="font-semibold">
+                    {viewMode === 'excel' && (
+                      <td className="w-12 border-r border-slate-800/90 bg-slate-950 px-2 text-center text-slate-500">
+                        Σ
+                      </td>
+                    )}
+                    {activeCols.map(col => (
+                      <td
+                        key={col.key}
+                        className={`${rowHeightClass} ${
+                          showGridlines ? 'border-r border-slate-800/80' : ''
+                        } ${
+                          col.align === 'right'
+                            ? 'text-right'
+                            : col.align === 'center'
+                            ? 'text-center'
+                            : 'text-left'
+                        }`}
+                      >
+                        {formatCellDisplay(getVal(item, col), col, item, rowIndex)}
+                      </td>
+                    ))}
+                    {(onRowDelete || onRowEdit || onRowMove || onRowView) && <td className={rowHeightClass} />}
+                  </tr>
+                );
+              })}
+            </tfoot>
+          )}
         </table>
       </div>
 

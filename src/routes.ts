@@ -52,7 +52,8 @@ const ACCOUNTING_PATHS: Record<AccountingTabKey, string> = {
   voucher_cards: 'voucher-cards',
   account_report: 'account-ledger',
   mappings: 'mappings',
-  cash_banks: 'cash-banks'
+  cash_banks: 'cash-banks',
+  notes: 'notes',
 };
 
 const CONFIG_SECTION_PATHS: Record<ConfigSection, string> = {
@@ -90,7 +91,8 @@ const REPORTS_VIEW_PATHS: Record<ReportsView, string> = {
   subsidiary_ledger: 'subsidiary-ledger',
   journal_ledger: 'journal-ledger',
   account_ledger: 'account-ledger',
-  member_ledger: 'member-ledger'
+  member_ledger: 'member-ledger',
+  report_templates: 'report-templates'
 };
 
 const FINANCIAL_REPORT_PATHS: Record<FinancialReportType, string> = {

@@ -92,6 +92,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isSeeding, setIsSeeding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeType, setNoticeType] = useState<string>("success");
   const [viewMode, setViewMode] = useState<MembersViewMode>(initialViewMode || 'excel');
 
   useEffect(() => {
@@ -113,16 +114,17 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const [selectedMember, setSelectedMember] = useState<any>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const handleDeleteMember = async (member:any) => {
-    setSelectedMember(member)
+    setSelectedMember(member);
+    setNoticeType('warning');
     if (!selectedMember) return;
 
     setIsDeleting(true);
 
     try {
       const res = await api.deleteMember(selectedMember.id);
-
+      console.log(selectedMember)
       if (res.success) {
-        setNotice('Member deleted successfully.');
+        setNotice(`${selectedMember.first_name} ${selectedMember.last_name} deleted successfully.`);
         loadMembers();
       } else {
         setNotice(res.message || 'Failed to delete member.');
@@ -132,6 +134,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     } finally {
       setIsDeleting(false);
       setSelectedMember(null);
+      setTimeout(()=>setNoticeType('success'),5000)
     }
   };
 
@@ -490,7 +493,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
       {notice && (
           <Notice
             message={notice}
-            type="success"
+            type={noticeType}
             duration="7000"
             onClose={() => setNotice(null)}
           />

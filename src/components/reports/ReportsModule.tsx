@@ -19,6 +19,7 @@ import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { PrintableReportModal } from './PrintableReportModal';
 import { SubsidiaryLedgerReport } from './SubsidiaryLedgerReport';
 import { AccountLedgerReport } from './AccountLedgerReport';
+import { ReportTemplatesSubpage } from './ReportTemplatesSubpage';
 import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
 import { api } from '../../services/api';
 import { Account, Branch, Member, User, CoopProfile, JournalEntry } from '../../types';
@@ -44,7 +45,12 @@ interface AccountingPeriod {
   fiscal_year?: string;
 }
 
-export type ReportsView = 'subsidiary_ledger' | 'journal_ledger' | 'account_ledger' | 'member_ledger';
+export type ReportsView =
+  | 'subsidiary_ledger'
+  | 'journal_ledger'
+  | 'account_ledger'
+  | 'member_ledger'
+  | 'report_templates';
 
 type WorkbenchPeriodMode = 'all' | 'monthly' | 'yearly' | 'custom';
 
@@ -909,6 +915,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     account_ledger: {
       title: 'Account Ledger Drilldown',
       subtitle: 'Running T-account statement for any individual General Ledger account.'
+    },
+    report_templates: {
+      title: 'Reports Template',
+      subtitle: 'Create and manage reusable report templates and their selected General Ledger accounts.'
     }
   };
 
@@ -971,22 +981,25 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={loadReportData}
-            disabled={isLoading}
-            className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
-            title="Refresh ledger data"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : 'text-slate-300'}`} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
+          {activeTab !== 'report_templates' && (
+            <button
+              type="button"
+              onClick={loadReportData}
+              disabled={isLoading}
+              className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+              title="Refresh ledger data"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : 'text-slate-300'}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* ========================================================
           2. UNIFIED GLOBAL + CONTEXTUAL FILTER WORKBENCH
           ======================================================== */}
+      {activeTab !== 'report_templates' && (
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         {/* Row 1: Universal Scope Controls (Shared Across All 4 Reports) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1306,9 +1319,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Error Message */}
-      {errorMessage && (
+      {activeTab !== 'report_templates' && errorMessage && (
         <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs flex items-center space-x-2">
           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
           <span>{errorMessage}</span>
@@ -1494,6 +1508,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
             />
           </div>
         </div>
+      )}
+
+      {activeTab === 'report_templates' && (
+        <ReportTemplatesSubpage accounts={accounts} branchId={selectedBranchId} />
       )}
 
       {/* Printable Report Modal */}

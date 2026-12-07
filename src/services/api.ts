@@ -1,4 +1,4 @@
-import { ShareCapitalSetting, User } from '../types';
+import { ReportTemplate, ReportTemplatePayload, ShareCapitalSetting, User } from '../types';
 import { loadAuthSession } from './authSession';
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 export const DEFAULT_API_BASE = baseUrl;
@@ -1624,6 +1624,28 @@ deleteMemberType : async (id) =>{
     }),
 
   // Reports Module & Ledger Workbench
+  getReportTemplates: () =>
+    fetchApi<{ success: boolean; data: ReportTemplate[] }>('/report-templates'),
+  getReportTemplate: (id: string) =>
+    fetchApi<{ success: boolean; data: ReportTemplate }>(`/report-templates/${encodeURIComponent(id)}`),
+  createReportTemplate: (template: ReportTemplatePayload) =>
+    fetchApi<{ success: boolean; data: ReportTemplate; message: string }>('/report-templates', {
+      method: 'POST',
+      body: JSON.stringify(template)
+    }),
+  updateReportTemplate: (id: string, template: ReportTemplatePayload) =>
+    fetchApi<{ success: boolean; data: ReportTemplate; message: string }>(
+      `/report-templates/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(template)
+      }
+    ),
+  deleteReportTemplate: (id: string) =>
+    fetchApi<{ success: boolean; data: { id: string }; message: string }>(
+      `/report-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
   getAccountingPeriods: async () => {
     const res = await fetchApi<{ success: boolean; data: any[] }>('/accounting-periods');
     return { success: true, data: safeArray(res) };

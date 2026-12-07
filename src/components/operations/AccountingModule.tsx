@@ -27,6 +27,7 @@ import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
 import { CustomFileUploadField } from '../common/CustomFileUploadField';
 import { api } from '../../services/api';
 import { Account, Branch, CustomField, JournalEntry, User, AccountingMapping, Member } from '../../types';
+import { CustomReport } from '../reports/CustomReport';
 
 const isJournalEntryField = (field: CustomField): boolean => {
   const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
@@ -94,7 +95,8 @@ export type AccountingTabKey =
   | 'voucher_cards'
   | 'account_report'
   | 'mappings'
-  | 'cash_banks';
+  | 'cash_banks'
+  | 'notes'
 
 export const AccountingModule: React.FC<AccountingModuleProps> = ({
   accounts,
@@ -1078,7 +1080,8 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     voucher_cards: 'Voucher Cards',
     account_report: 'Account Ledger Report',
     mappings: 'GL Mappings',
-    cash_banks: 'Cash & Banks'
+    cash_banks: 'Cash & Banks',
+    notes: 'Custom Report Builder'
   };
 
   return (
@@ -1946,6 +1949,9 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
             window.dispatchEvent(new CustomEvent('coop:data-changed'));
           }}
         />
+      )}
+      {viewMode === 'notes' &&(
+        <CustomReport accounts={accounts} branchId={selectedBranch} />
       )}
 
       {/* Journal Voucher Detail Modal (Displays Header, Lines, and Custom Fields) */}

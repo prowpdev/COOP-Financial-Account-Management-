@@ -105,7 +105,8 @@ export const ACCOUNTING_SUBPAGES: SidebarSubpageItem<AccountingTabKey>[] = [
   { id: 'voucher_cards', label: 'Voucher Cards', icon: LayoutGrid },
   { id: 'account_report', label: 'Account Ledger Report', icon: FileText },
   { id: 'mappings', label: 'GL Mappings', icon: ArrowLeftRight },
-  { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark }
+  { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark },
+  { id: 'notes', label: 'Notes', icon: FileSpreadsheet },
 ];
 
 export const FINANCIAL_REPORTS_SUBPAGES: SidebarSubpageItem<FinancialReportType>[] = [
@@ -119,7 +120,8 @@ export const REPORTS_MODULE_SUBPAGES: SidebarSubpageItem<ReportsView>[] = [
   { id: 'subsidiary_ledger', label: 'Subsidiary Ledgers (SL)', icon: CreditCard },
   { id: 'member_ledger', label: 'Member Transaction Audit', icon: Users },
   { id: 'journal_ledger', label: 'Journal Ledgers (JV & Postings)', icon: Layers },
-  { id: 'account_ledger', label: 'Account Ledger Drilldown', icon: BookOpen }
+  { id: 'account_ledger', label: 'Account Ledger Drilldown', icon: BookOpen },
+  { id: 'report_templates', label: 'Reports Template', icon: FileText }
 ];
 
 export const WORKBENCH_SUBPAGES: SidebarSubpageItem<SheetKey>[] = [

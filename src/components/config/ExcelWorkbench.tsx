@@ -1144,6 +1144,7 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
 
       {/* Active Sheet Table View */}
       {activeSheet === 'loan_products' && (
+        <>
         <ExcelGridTable
           title="Loan Products & Versioning Registry"
           subtitle="Annual interest rates, grace periods, minimum/maximum principals, and fee structures. Double-click any cell to adjust parameters."
@@ -1177,6 +1178,9 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
             </div>
           }
         />
+        {console.log(configData)}
+        {console.log(loanProductCols)}
+        </>
       )}
 
       {activeSheet === 'chart_of_accounts' && (

@@ -62,6 +62,21 @@ export interface Account {
   created_at?: string;
 }
 
+export interface ReportTemplate {
+  id: string;
+  field_label: string | null;
+  coa_accounts: unknown[] | null;
+  branch_id?: string | null;
+  user_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ReportTemplatePayload {
+  field_label: string;
+  coa_accounts: string[];
+}
+
 export interface AccountingMapping {
   id: string;
   transaction_type: string;

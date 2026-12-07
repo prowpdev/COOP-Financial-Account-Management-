@@ -33,6 +33,7 @@ use App\Controllers\MigrationController;
 use App\Controllers\NotificationController;
 use App\Controllers\NumberingFormatController;
 use App\Controllers\PaymentAllocationRuleController;
+use App\Controllers\ReportTemplateController;
 use App\Middleware\JwtAuthMiddleware;
 
 /** @var Router $router */
@@ -353,6 +354,13 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->delete('/api/config/numbering-formats/:id', [NumberingFormatController::class, 'destroy']);
     $router->get('/api/config/payment-allocation-rules/alloc_cda_std', [PaymentAllocationRuleController::class, 'index']);
     $router->put('/api/config/payment-allocation-rules/:id', [PaymentAllocationRuleController::class, 'update']);
+
+    // Report Templates
+    $router->get('/api/report-templates', [ReportTemplateController::class, 'index']);
+    $router->get('/api/report-templates/:id', [ReportTemplateController::class, 'show']);
+    $router->post('/api/report-templates', [ReportTemplateController::class, 'store']);
+    $router->put('/api/report-templates/:id', [ReportTemplateController::class, 'update']);
+    $router->delete('/api/report-templates/:id', [ReportTemplateController::class, 'destroy']);
 
     // =========================================================================
     // 12. Financial Reports & Executive Dashboard
