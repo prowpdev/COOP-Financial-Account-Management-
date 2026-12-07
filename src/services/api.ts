@@ -531,6 +531,10 @@ export const api = {
     }),
 
   // Operations: Members
+  deleteMember: (id: string) =>
+    fetchApi<{ success: boolean; message?: string }>(`/members/${id}`, {
+      method: 'DELETE'
+  }),
   getMembers: async (branch_id?: string) => {
     const query = branch_id && branch_id !== 'all' ? `?branch_id=${branch_id}` : '';
     const res = await fetchApi<{ success: boolean; data: any[] }>(`/members${query}`);
@@ -1035,7 +1039,12 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; message: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     }),
-  importJournalsCsv: (params: { entries: any[]; branch_id?: string; performed_by?: string }) =>
+  importJournalsCsv: (params: {
+    entries: any[];
+    custom_field_definitions?: Array<{ field_name: string; field_label: string; field_type?: string }>;
+    branch_id?: string;
+    performed_by?: string;
+  }) =>
     fetchApi<{
       success: boolean;
       message: string;

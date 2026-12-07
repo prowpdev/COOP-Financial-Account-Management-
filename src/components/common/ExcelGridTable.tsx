@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import Notice, { ConfirmationModal } from '../Notice';
 import {
   Search,
   Filter,
@@ -101,6 +102,8 @@ export function ExcelGridTable<T extends Record<string, any>>({
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   const [sortKey, setSortKey] = useState<string>(defaultSortKey || columns[0]?.key || '');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>(defaultSortDir);
+
+  const [notice, setNotice] = useState<string | null>(null);
   const [visibleColumns, setVisibleColumns] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     columns.forEach(c => {

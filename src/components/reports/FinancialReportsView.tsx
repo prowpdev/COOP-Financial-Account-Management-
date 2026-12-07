@@ -1286,7 +1286,8 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wider text-emerald-400 pb-2 border-b border-slate-800">
                 <span className="flex items-center space-x-1.5">
                   <TrendingUp className="w-4 h-4" />
-                  <span>Gross Operating Revenues</span>
+                  <span>Gross Operating Revenues</span><br/>
+                  <span>Cash and Cash Equivalentsspan</span>
                 </span>
                 <span className="font-mono text-sm">{formatMoney(data.total_revenue)}</span>
               </div>

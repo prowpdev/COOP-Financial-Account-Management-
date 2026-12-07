@@ -69,6 +69,108 @@ class AccountingService
         return $clean;
     }
 
+    private function ensureJournalCustomFieldEnumValues(): void
+    {
+        $allowedValues = [
+            'entity_type' => ['Journals'],
+            'field_type' => ['Currency', 'Checkbox', 'Email'],
+        ];
+        foreach ($allowedValues as $columnName => $newValues) {
+            $stmt = $this->db->query("SHOW FULL COLUMNS FROM `custom_fields` LIKE " . $this->db->quote($columnName));
+            $column = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : false;
+            if (!$column || !preg_match('/^enum\((.*)\)$/i', (string)$column['Type'], $matches)) {
+                continue;
+            }
+            $values = str_getcsv($matches[1], ',', "'", '\\');
+            $values = array_values(array_filter(array_map('strval', $values), static fn(string $value): bool => $value !== ''));
+            $updated = false;
+            foreach ($newValues as $value) {
+                if (!in_array($value, $values, true)) {
+                    $values[] = $value;
+                    $updated = true;
+                }
+            }
+            if (!$updated) {
+                continue;
+            }
+
+            $enumValues = implode(', ', array_map(fn(string $value): string => $this->db->quote($value), $values));
+            $nullability = strtoupper((string)($column['Null'] ?? 'NO')) === 'YES' ? 'NULL' : 'NOT NULL';
+            $default = $column['Default'] !== null
+                ? ' DEFAULT ' . $this->db->quote((string)$column['Default'])
+                : '';
+            $collation = !empty($column['Collation'])
+                ? ' CHARACTER SET ' . (str_contains((string)$column['Collation'], 'utf8mb4_') ? 'utf8mb4' : 'utf8')
+                    . ' COLLATE ' . preg_replace('/[^a-zA-Z0-9_]/', '', (string)$column['Collation'])
+                : '';
+            $this->db->exec(
+                "ALTER TABLE `custom_fields` MODIFY COLUMN `{$columnName}` ENUM({$enumValues}){$collation} {$nullability}{$default}"
+            );
+        }
+    }
+
+    private function registerJournalImportCustomFields(mixed $definitions, ?string $branchId = null): void
+    {
+        if (!is_array($definitions) || $definitions === []) {
+            return;
+        }
+
+        $columns = [];
+        $columnStmt = $this->db->query("SHOW COLUMNS FROM `custom_fields`");
+        while ($column = $columnStmt->fetch(PDO::FETCH_ASSOC)) {
+            $columns[strtolower((string)$column['Field'])] = true;
+        }
+        $insertColumns = array_values(array_filter(
+            ['id', 'branch_id', 'entity_type', 'field_key', 'label', 'field_type', 'options', 'is_required', 'active', 'display_order'],
+            static fn(string $column): bool => isset($columns[$column])
+        ));
+        if (!in_array('entity_type', $insertColumns, true) || !in_array('field_key', $insertColumns, true)) {
+            throw new \RuntimeException('Journal custom fields cannot be registered: required custom_fields columns are missing.');
+        }
+
+        $existingStmt = $this->db->prepare("SELECT id FROM custom_fields WHERE entity_type = 'Journals' AND field_key = ? LIMIT 1");
+        $insertSql = 'INSERT INTO custom_fields (' . implode(', ', array_map(
+            static fn(string $column): string => '`' . $column . '`',
+            $insertColumns
+        )) . ') VALUES (' . implode(', ', array_fill(0, count($insertColumns), '?')) . ')';
+        $insertStmt = $this->db->prepare($insertSql);
+        $validTypes = ['Text', 'Number', 'Date', 'Currency', 'Checkbox', 'Phone', 'Email'];
+
+        foreach ($definitions as $definition) {
+            if (!is_array($definition)) {
+                continue;
+            }
+            $fieldKey = trim((string)($definition['field_name'] ?? $definition['field_key'] ?? ''));
+            $fieldKey = trim((string)preg_replace('/[^a-z0-9_]+/i', '_', strtolower($fieldKey)), '_');
+            $label = trim((string)($definition['field_label'] ?? $definition['label'] ?? $fieldKey));
+            if ($fieldKey === '' || $label === '') {
+                continue;
+            }
+            $existingStmt->execute([$fieldKey]);
+            if ($existingStmt->fetch(PDO::FETCH_ASSOC)) {
+                continue;
+            }
+
+            $type = (string)($definition['field_type'] ?? 'Text');
+            if (!in_array($type, $validTypes, true)) {
+                $type = 'Text';
+            }
+            $record = [
+                'id' => 'cf_journal_' . bin2hex(random_bytes(6)),
+                'branch_id' => $branchId,
+                'entity_type' => 'Journals',
+                'field_key' => $fieldKey,
+                'label' => $label,
+                'field_type' => $type,
+                'options' => json_encode([], JSON_UNESCAPED_UNICODE),
+                'is_required' => 0,
+                'active' => 1,
+                'display_order' => 0,
+            ];
+            $insertStmt->execute(array_map(static fn(string $column): mixed => $record[$column], $insertColumns));
+        }
+    }
+
     /**
      * Get all Chart of Accounts items
      */
@@ -2129,6 +2231,25 @@ public function deleteAccountingPeriod(string $id): bool
         $errors = [];
         $skipped = 0;
 
+        $customFieldDefinitions = $data['custom_field_definitions'] ?? [];
+        $needsCustomFieldStorage = is_array($customFieldDefinitions) && $customFieldDefinitions !== [];
+        foreach ($rawEntries as $rawEntry) {
+            if (is_array($rawEntry) && $this->sanitizeCustomFieldValues($rawEntry['custom_field_values'] ?? []) !== []) {
+                $needsCustomFieldStorage = true;
+                break;
+            }
+        }
+        $hasJournalCustomFieldColumn = isset($jeCols['custom_field_values']);
+        if ($needsCustomFieldStorage && !$hasJournalCustomFieldColumn) {
+            $hasJournalCustomFieldColumn = $this->ensureJournalCustomFieldsColumn();
+            if (!$hasJournalCustomFieldColumn) {
+                throw new \RuntimeException('Journal custom field values cannot be saved because the journal_entries custom_field_values column is unavailable.');
+            }
+            $jeCols['custom_field_values'] = true;
+        }
+        if (is_array($customFieldDefinitions) && $customFieldDefinitions !== []) {
+            $this->ensureJournalCustomFieldEnumValues();
+        }
         $this->db->beginTransaction();
 
         try {
@@ -2324,9 +2445,10 @@ public function deleteAccountingPeriod(string $id): bool
                 if (isset($jeCols['member_id'])) {
                     $cols['member_id'] = $resolvedMemberId;
                 }
-                if (isset($jeCols['custom_field_values']) || $this->ensureJournalCustomFieldsColumn()) {
+                $customFieldValues = $this->sanitizeCustomFieldValues($item['custom_field_values'] ?? []);
+                if ($hasJournalCustomFieldColumn) {
                     $cols['custom_field_values'] = json_encode(
-                        $this->sanitizeCustomFieldValues($item['custom_field_values'] ?? []),
+                        $customFieldValues,
                         JSON_UNESCAPED_UNICODE
                     );
                 }
@@ -2433,6 +2555,9 @@ public function deleteAccountingPeriod(string $id): bool
                 $this->db->rollBack();
                 throw new \InvalidArgumentException($errors[0] ?? 'No valid balanced journal entries could be imported.');
             }
+
+            $firstBranchId = isset($createdEntries[0]['branch_id']) ? (string)$createdEntries[0]['branch_id'] : null;
+            $this->registerJournalImportCustomFields($customFieldDefinitions, $firstBranchId);
 
             $this->audit->recordAuditTrail(
                 'journal_entries',

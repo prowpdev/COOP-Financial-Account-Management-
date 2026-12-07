@@ -656,7 +656,9 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
 
         return memObj;
       });
-
+      // console.log(columnMappings);
+      // return;
+      
       const customDefsByKey = new Map<string, { field_name: string; field_label: string; field_type: string }>();
       columnMappings
         .filter(m => m.targetCategory === 'new_custom')

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Upload,
   FileSpreadsheet,
@@ -16,7 +16,7 @@ import {
   Scale,
   Filter
 } from 'lucide-react';
-import { Account, Branch, Member, User } from '../../types';
+import { Account, Branch, CustomField, Member, User } from '../../types';
 import { api } from '../../services/api';
 
 export interface JournalEntryImportModalProps {
@@ -25,6 +25,7 @@ export interface JournalEntryImportModalProps {
   accounts: Account[];
   branches: Branch[];
   members: Member[];
+  customFields?: CustomField[];
   selectedBranchId?: string;
   currentUser: User;
   onImportSuccess: (result: { count: number; inserted: number; skipped: number; message: string }) => void;
@@ -60,6 +61,8 @@ interface GroupedVoucherPreview {
   member_id?: string;
   member_label?: string;
   reference_id?: string;
+  reference_type?: string;
+  custom_field_values: Record<string, string>;
   lines: ParsedCsvLine[];
   totalDebit: number;
   totalCredit: number;
@@ -68,78 +71,163 @@ interface GroupedVoucherPreview {
   errors: string[];
 }
 
-const SAMPLE_JOURNAL_CSV_ROWS = [
-  [
-    'voucher_number',
-    'voucher_type',
-    'posting_date',
-    'branch',
-    'description',
-    'account_code',
-    'debit',
-    'credit',
-    'member_no',
-    'reference_id',
-    'subsidiary_type',
-    'subsidiary_id'
-  ],
-  [
-    'IMP-JV-2026-001',
-    'JV',
-    new Date().toISOString().split('T')[0],
-    '',
-    'Office supplies and printing expenses accrual',
-    '5210',
-    '1250.00',
-    '0.00',
-    '',
-    'INV-9001',
-    '',
-    ''
-  ],
-  [
-    'IMP-JV-2026-001',
-    'JV',
-    new Date().toISOString().split('T')[0],
-    '',
-    'Office supplies and printing expenses accrual',
-    '1110',
-    '0.00',
-    '1250.00',
-    '',
-    'INV-9001',
-    '',
-    ''
-  ],
-  [
-    'IMP-OR-2026-001',
-    'OR',
-    new Date().toISOString().split('T')[0],
-    '',
-    'Member miscellaneous service fee receipt',
-    '1110',
-    '500.00',
-    '0.00',
-    '',
-    'OR-9001',
-    '',
-    ''
-  ],
-  [
-    'IMP-OR-2026-001',
-    'OR',
-    new Date().toISOString().split('T')[0],
-    '',
-    'Member miscellaneous service fee receipt',
-    '4210',
-    '0.00',
-    '500.00',
-    '',
-    'OR-9001',
-    '',
-    ''
-  ]
+type JournalColumnTarget =
+  | 'voucher_number'
+  | 'voucher_type'
+  | 'posting_date'
+  | 'branch'
+  | 'description'
+  | 'member'
+  | 'reference_id'
+  | 'reference_type'
+  | 'debit_account'
+  | 'credit_account'
+  | 'account_code'
+  | 'debit_amount'
+  | 'credit_amount'
+  | 'debit'
+  | 'credit'
+  | 'subsidiary_id'
+  | 'subsidiary_type'
+  | 'custom_field_values';
+
+interface JournalColumnMapping {
+  rawHeader: string;
+  normalizedKey: string;
+  targetCategory: 'standard' | 'existing_custom' | 'new_custom' | 'skip';
+  targetField: string;
+  fieldLabel: string;
+  fieldType: 'Text' | 'Number' | 'Date' | 'Currency' | 'Checkbox' | 'Phone' | 'Email';
+  subsidiaryType: string;
+  sampleValue: string;
+}
+
+const JOURNAL_STANDARD_FIELDS: Array<{ key: JournalColumnTarget; label: string }> = [
+  { key: 'voucher_number', label: 'Voucher number' },
+  { key: 'voucher_type', label: 'Voucher type (JV / OR / CD)' },
+  { key: 'posting_date', label: 'Posting date' },
+  { key: 'branch', label: 'Branch' },
+  { key: 'description', label: 'Particulars / description' },
+  { key: 'member', label: 'Member (ID / number / name)' },
+  { key: 'reference_id', label: 'Reference number' },
+  { key: 'reference_type', label: 'Reference type' },
+  { key: 'debit_account', label: 'Debit account (wide format)' },
+  { key: 'credit_account', label: 'Credit account (wide format)' },
+  { key: 'account_code', label: 'Account code (one line per account)' },
+  { key: 'debit_amount', label: 'Debit amount (wide format)' },
+  { key: 'credit_amount', label: 'Credit amount (wide format)' },
+  { key: 'debit', label: 'Debit (one line per account)' },
+  { key: 'credit', label: 'Credit (one line per account)' },
+  { key: 'subsidiary_id', label: 'Subsidiary ledger ID / name' },
+  { key: 'subsidiary_type', label: 'Subsidiary ledger type' },
+  { key: 'custom_field_values', label: 'Custom field values (JSON)' }
 ];
+
+const normalizeHeader = (value: string): string =>
+  String(value || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+
+const formatKeyLabel = (key: string): string =>
+  key.replace(/[_-]+/g, ' ').trim().split(' ')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
+
+const inferFieldType = (key: string, values: string[]): JournalColumnMapping['fieldType'] => {
+  const normalized = key.toLowerCase();
+  if (normalized.includes('amount') || normalized.includes('balance') || normalized.includes('rate')) return 'Currency';
+  if (normalized.includes('date')) return 'Date';
+  if (normalized.includes('phone') || normalized.includes('mobile')) return 'Phone';
+  if (normalized.includes('email')) return 'Email';
+  const populated = values.filter(value => value.trim());
+  if (populated.length && populated.every(value => Number.isFinite(Number(value.replace(/[,$₱\s]/g, ''))))) return 'Number';
+  return 'Text';
+};
+
+const parseCsv = (csvText: string): { headers: string[]; rows: Record<string, string>[] } => {
+  const text = csvText.replace(/^\uFEFF/, '');
+  const delimiterCounts = new Map<string, number>([[',', 0], [';', 0], ['\t', 0]]);
+  let inHeaderQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const character = text[i];
+    if (character === '"') {
+      if (inHeaderQuote && text[i + 1] === '"') i++;
+      else inHeaderQuote = !inHeaderQuote;
+    } else if (!inHeaderQuote && (character === '\n' || character === '\r')) break;
+    else if (!inHeaderQuote && delimiterCounts.has(character)) {
+      delimiterCounts.set(character, (delimiterCounts.get(character) || 0) + 1);
+    }
+  }
+  const delimiterEntry = Array.from(delimiterCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+  const delimiter = delimiterEntry && delimiterEntry[1] > 0 ? delimiterEntry[0] : ',';
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const character = text[i];
+    const next = text[i + 1];
+    if (character === '"') {
+      if (inQuotes && next === '"') {
+        cell += '"';
+        i++;
+      } else if (inQuotes) inQuotes = false;
+      else if (!cell.trim()) {
+        inQuotes = true;
+        cell = '';
+      } else cell += character;
+    } else if (character === delimiter && !inQuotes) {
+      record.push(cell.trim());
+      cell = '';
+    } else if ((character === '\n' || character === '\r') && !inQuotes) {
+      record.push(cell.trim());
+      if (record.some(value => value !== '')) records.push(record);
+      record = [];
+      cell = '';
+      if (character === '\r' && next === '\n') i++;
+    } else cell += character;
+  }
+  if (inQuotes) throw new Error('The CSV contains an unclosed quoted field.');
+  if (cell !== '' || record.length) {
+    record.push(cell.trim());
+    if (record.some(value => value !== '')) records.push(record);
+  }
+  if (!records.length) return { headers: [], rows: [] };
+  const headers = records[0].map(header => header.trim());
+  const normalizedHeaders = headers.map(normalizeHeader);
+  const seen = new Set<string>();
+  const duplicate = normalizedHeaders.find(header => !header || seen.has(header) || !seen.add(header));
+  if (duplicate !== undefined) throw new Error(`The CSV contains an empty or duplicate column header: "${duplicate}".`);
+  const rows = records.slice(1).map((values, index) => {
+    if (values.length !== headers.length) {
+      throw new Error(`CSV record ${index + 2} has ${values.length} values; expected ${headers.length}.`);
+    }
+    return Object.fromEntries(headers.map((header, columnIndex) => [header, values[columnIndex]]));
+  });
+  return { headers, rows };
+};
+
+const getHeaderMapping = (header: string): { target: JournalColumnTarget | null; subsidiaryType: string } => {
+  const key = normalizeHeader(header);
+  const aliases: Record<string, JournalColumnTarget> = {
+    voucher_number: 'voucher_number', voucher_no: 'voucher_number', jv_no: 'voucher_number', voucher: 'voucher_number',
+    reference: 'voucher_number', voucher_type: 'voucher_type', journal_type: 'voucher_type', type: 'voucher_type',
+    book: 'voucher_type', posting_date: 'posting_date', transaction_date: 'posting_date',
+    entry_date: 'posting_date', date: 'posting_date', branch: 'branch', branch_id: 'branch', branch_code: 'branch',
+    branch_name: 'branch', description: 'description', particulars: 'description', memo: 'description', remarks: 'description',
+    narrative: 'description', member: 'member', member_id: 'member', member_no: 'member', member_name: 'member',
+    reference_id: 'reference_id', ref_no: 'reference_id', or_no: 'reference_id', reference_type: 'reference_type',
+    debit_account_id: 'debit_account', debit_account: 'debit_account', debit_account_code: 'debit_account',
+    credit_account_id: 'credit_account', credit_account: 'credit_account', credit_account_code: 'credit_account',
+    account_code: 'account_code', gl_code: 'account_code', account_no: 'account_code', account: 'account_code',
+    account_id: 'account_code', debit_amount: 'debit_amount', credit_amount: 'credit_amount',
+    debit: 'debit', dr: 'debit', credit: 'credit', cr: 'credit', subsidiary_id: 'subsidiary_id',
+    sub_id: 'subsidiary_id', subsidiary_type: 'subsidiary_type', sub_type: 'subsidiary_type',
+    custom_field_values: 'custom_field_values'
+  };
+  if (key === 'member_id_or_payee_or_payor') return { target: 'subsidiary_id', subsidiaryType: 'Member' };
+  if (key === 'payee' || key === 'payee_id') return { target: 'subsidiary_id', subsidiaryType: 'Payee' };
+  if (key === 'payor' || key === 'payor_id') return { target: 'subsidiary_id', subsidiaryType: 'Payor' };
+  if (key === 'loan_id' || key === 'loan_no') return { target: 'subsidiary_id', subsidiaryType: 'Loan' };
+  return { target: aliases[key] || null, subsidiaryType: 'Member' };
+};
 
 export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = ({
   isOpen,
@@ -147,12 +235,14 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   accounts,
   branches,
   members,
+  customFields = [],
   selectedBranchId,
   currentUser,
   onImportSuccess
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [csvRawText, setCsvRawText] = useState<string>('');
+  const [columnMappings, setColumnMappings] = useState<JournalColumnMapping[]>([]);
   const [showPasteText, setShowPasteText] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [defaultBranchId, setDefaultBranchId] = useState<string>(
@@ -171,6 +261,84 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const existingCustomMap = useMemo(() => {
+    const map = new Map<string, CustomField>();
+    customFields
+      .filter(field => {
+        const entity = String(field.entity || field.entity_type || '').toLowerCase().replace(/[_\s]/g, '');
+        return entity === 'journalentry' || entity === 'journals' || entity === 'journal';
+      })
+      .forEach(field => {
+        const key = normalizeHeader(String(field.field_key || field.field_name || ''));
+        if (key) map.set(key, field);
+      });
+    return map;
+  }, [customFields]);
+
+  const parsedCsv = useMemo(() => {
+    if (!csvRawText.trim()) return { headers: [] as string[], rows: [] as Record<string, string>[] };
+    try {
+      return parseCsv(csvRawText);
+    } catch {
+      return { headers: [] as string[], rows: [] as Record<string, string>[] };
+    }
+  }, [csvRawText]);
+
+  useEffect(() => {
+    if (!csvRawText.trim()) {
+      setColumnMappings([]);
+      return;
+    }
+    try {
+      const { headers, rows } = parseCsv(csvRawText);
+      const nextMappings = headers.map(rawHeader => {
+        const normalizedKey = normalizeHeader(rawHeader);
+        const sampleValue = rows.map(row => row[rawHeader]).find(value => value.trim()) || '';
+        const detected = getHeaderMapping(rawHeader);
+        const existingField = existingCustomMap.get(normalizedKey);
+        if (detected.target) {
+          return {
+            rawHeader,
+            normalizedKey,
+            targetCategory: 'standard' as const,
+            targetField: detected.target,
+            fieldLabel: formatKeyLabel(detected.target),
+            fieldType: inferFieldType(normalizedKey, rows.map(row => row[rawHeader])),
+            subsidiaryType: detected.subsidiaryType,
+            sampleValue
+          };
+        }
+        if (existingField) {
+          return {
+            rawHeader,
+            normalizedKey,
+            targetCategory: 'existing_custom' as const,
+            targetField: String(existingField.field_key || existingField.field_name || normalizedKey),
+            fieldLabel: String(existingField.field_label || existingField.label || formatKeyLabel(normalizedKey)),
+            fieldType: (existingField.field_type as JournalColumnMapping['fieldType']) || 'Text',
+            subsidiaryType: 'Member',
+            sampleValue
+          };
+        }
+        return {
+          rawHeader,
+          normalizedKey,
+          targetCategory: 'new_custom' as const,
+          targetField: normalizedKey,
+          fieldLabel: formatKeyLabel(rawHeader),
+          fieldType: inferFieldType(normalizedKey, rows.map(row => row[rawHeader])),
+          subsidiaryType: 'Member',
+          sampleValue
+        };
+      });
+      setColumnMappings(nextMappings);
+      setSubmitError(null);
+    } catch (error) {
+      setColumnMappings([]);
+      setSubmitError(error instanceof Error ? error.message : 'Failed to parse CSV file.');
+    }
+  }, [csvRawText, existingCustomMap]);
 
   const accountLookup = useMemo(() => {
     const map = new Map<string, Account>();
@@ -215,20 +383,29 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   const normalizeDate = (raw: string): string => {
     const s = String(raw || '').trim();
     if (!s) return '';
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    let normalized = '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) normalized = s;
     // Support MM/DD/YYYY or YYYY/MM/DD
     const slashParts = s.split('/');
-    if (slashParts.length === 3) {
+    if (!normalized && slashParts.length === 3) {
       if (slashParts[0].length === 4) {
-        return `${slashParts[0]}-${slashParts[1].padStart(2, '0')}-${slashParts[2].padStart(2, '0')}`;
+        normalized = `${slashParts[0]}-${slashParts[1].padStart(2, '0')}-${slashParts[2].padStart(2, '0')}`;
+      } else {
+        normalized = `${slashParts[2]}-${slashParts[0].padStart(2, '0')}-${slashParts[1].padStart(2, '0')}`;
       }
-      return `${slashParts[2]}-${slashParts[0].padStart(2, '0')}-${slashParts[1].padStart(2, '0')}`;
     }
-    const parsed = new Date(s);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toISOString().split('T')[0];
+    if (!normalized) {
+      const parsed = new Date(s);
+      if (!Number.isNaN(parsed.getTime())) normalized = parsed.toISOString().split('T')[0];
     }
-    return '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return '';
+    const [year, month, day] = normalized.split('-').map(Number);
+    const parsedDate = new Date(Date.UTC(year, month - 1, day));
+    return parsedDate.getUTCFullYear() === year &&
+      parsedDate.getUTCMonth() === month - 1 &&
+      parsedDate.getUTCDate() === day
+      ? normalized
+      : '';
   };
 
   const normalizeVoucherType = (raw: string): 'JV' | 'OR' | 'CD' => {
@@ -239,144 +416,138 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   };
 
   const groupedVouchers = useMemo((): GroupedVoucherPreview[] => {
-    if (!csvRawText || !csvRawText.trim()) return [];
-
-    // RFC-4180 quote-aware CSV line splitting
-    const lines: string[] = [];
-    let curLine = '';
-    let inQuotes = false;
-    for (let i = 0; i < csvRawText.length; i++) {
-      const ch = csvRawText[i];
-      if (ch === '"') {
-        if (inQuotes && csvRawText[i + 1] === '"') {
-          curLine += '""';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-          curLine += ch;
-        }
-      } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
-        if (ch === '\r' && csvRawText[i + 1] === '\n') i++;
-        if (curLine.trim()) lines.push(curLine);
-        curLine = '';
-      } else {
-        curLine += ch;
-      }
-    }
-    if (curLine.trim()) lines.push(curLine);
-    if (lines.length < 2) return [];
-
-    const parseCells = (line: string): string[] => {
-      const cells: string[] = [];
-      let cell = '';
-      let inside = false;
-      for (let i = 0; i < line.length; i++) {
-        const c = line[i];
-        if (c === '"') {
-          if (inside && line[i + 1] === '"') {
-            cell += '"';
-            i++;
-          } else {
-            inside = !inside;
-          }
-        } else if (c === ',' && !inside) {
-          cells.push(cell.trim());
-          cell = '';
-        } else {
-          cell += c;
-        }
-      }
-      cells.push(cell.trim());
-      return cells;
-    };
-
-    const headers = parseCells(lines[0]).map(h => h.toLowerCase().replace(/[\s_-]+/g, '_'));
+    if (parsedCsv.rows.length === 0 || columnMappings.length === 0) return [];
     const parsedLines: ParsedCsvLine[] = [];
+    const rowMeta = new Map<number, {
+      voucherNo: string;
+      voucherType: 'JV' | 'OR' | 'CD';
+      postingDate: string;
+      branchKey: string;
+      description: string;
+      memberKey: string;
+      referenceId: string;
+      referenceType: string;
+      customFieldValues: Record<string, string>;
+      subsidiaryId: string;
+      subsidiaryType: string;
+    }>();
 
-    for (let i = 1; i < lines.length; i++) {
-      const cells = parseCells(lines[i]);
-      if (cells.every(c => !c)) continue;
-
-      const rowMap: Record<string, string> = {};
-      headers.forEach((h, idx) => {
-        rowMap[h] = cells[idx] !== undefined ? cells[idx] : '';
+    parsedCsv.rows.forEach((row, rowIndex) => {
+      const mappedValue = (target: JournalColumnTarget) => {
+        const mapping = columnMappings.find(item => item.targetCategory === 'standard' && item.targetField === target);
+        return mapping ? String(row[mapping.rawHeader] || '').trim() : '';
+      };
+      const customFieldValues: Record<string, string> = {};
+      columnMappings.forEach(mapping => {
+        const value = String(row[mapping.rawHeader] || '').trim();
+        if (!value) return;
+        if (mapping.targetCategory === 'existing_custom') {
+          customFieldValues[mapping.targetField] = value;
+        } else if (mapping.targetCategory === 'new_custom') {
+          customFieldValues[mapping.targetField || mapping.normalizedKey] = value;
+        } else if (mapping.targetCategory === 'standard' && mapping.targetField === 'custom_field_values') {
+          try {
+            const parsedValues = JSON.parse(value);
+            if (!parsedValues || typeof parsedValues !== 'object' || Array.isArray(parsedValues)) {
+              throw new Error('Expected a JSON object.');
+            }
+            Object.assign(customFieldValues, parsedValues);
+          } catch {
+            customFieldValues.__invalid_json = value;
+          }
+        }
       });
 
-      const voucherNo = String(
-        rowMap.voucher_number || rowMap.voucher_no || rowMap.jv_no || rowMap.voucher || rowMap.reference || ''
-      ).trim();
+      const subsidiaryMapping = columnMappings.find(mapping => mapping.targetCategory === 'standard' && mapping.targetField === 'subsidiary_id');
+      const subsidiaryId = mappedValue('subsidiary_id');
+      const rawSubsidiaryType = mappedValue('subsidiary_type') || subsidiaryMapping?.subsidiaryType || '';
+      const canonicalTypes: Record<string, string> = {
+        member: 'Member',
+        payee: 'Payee',
+        payor: 'Payor',
+        loan: 'Loan',
+        cash: 'Cash',
+        'share capital': 'Share Capital'
+      };
+      const subsidiaryType = canonicalTypes[rawSubsidiaryType.toLowerCase()] || rawSubsidiaryType;
+      const memberKey = mappedValue('member') || (subsidiaryType.toLowerCase() === 'member' ? subsidiaryId : '');
+      const resolvedSubsidiaryId = subsidiaryId || memberKey;
+      const member = memberKey ? memberLookup.get(memberKey.toLowerCase()) : undefined;
+      const metadata = {
+        voucherNo: mappedValue('voucher_number'),
+        voucherType: normalizeVoucherType(mappedValue('voucher_type') || 'JV'),
+        postingDate: normalizeDate(mappedValue('posting_date')),
+        branchKey: mappedValue('branch'),
+        description: mappedValue('description'),
+        memberKey,
+        referenceId: mappedValue('reference_id'),
+        referenceType: mappedValue('reference_type'),
+        customFieldValues,
+        subsidiaryId: resolvedSubsidiaryId,
+        subsidiaryType
+      };
+      rowMeta.set(rowIndex + 2, metadata);
 
-      const voucherType = normalizeVoucherType(
-        rowMap.voucher_type || rowMap.journal_type || rowMap.type || rowMap.book || 'JV'
-      );
+      const wideDebitAccount = mappedValue('debit_account');
+      const wideCreditAccount = mappedValue('credit_account');
+      const isWideFormat = Boolean(wideDebitAccount || wideCreditAccount || columnMappings.some(
+        mapping => mapping.targetCategory === 'standard' && ['debit_account', 'credit_account'].includes(mapping.targetField)
+      ));
+      const lineSpecs = isWideFormat
+        ? [
+            { accountCode: wideDebitAccount, debitRaw: mappedValue('debit_amount') || mappedValue('debit'), creditRaw: '0' },
+            { accountCode: wideCreditAccount, debitRaw: '0', creditRaw: mappedValue('credit_amount') || mappedValue('credit') }
+          ]
+        : [{
+            accountCode: mappedValue('account_code'),
+            debitRaw: mappedValue('debit') || mappedValue('debit_amount'),
+            creditRaw: mappedValue('credit') || mappedValue('credit_amount')
+          }];
 
-      const postingDate = normalizeDate(
-        rowMap.posting_date || rowMap.date || rowMap.transaction_date || rowMap.entry_date || ''
-      );
-
-      const branchKey = String(rowMap.branch || rowMap.branch_id || rowMap.branch_code || '').trim();
-      const description = String(
-        rowMap.description || rowMap.particulars || rowMap.memo || rowMap.remarks || rowMap.narrative || ''
-      ).trim();
-
-      const memberKey = String(
-        rowMap.member_no || rowMap.member_id || rowMap.member || rowMap.member_name || ''
-      ).trim();
-
-      const referenceId = String(rowMap.reference_id || rowMap.ref_no || rowMap.or_no || '').trim();
-
-      const accountCode = String(
-        rowMap.account_code || rowMap.gl_code || rowMap.account_no || rowMap.account || rowMap.account_id || ''
-      ).trim();
-
-      const debit = normalizeMoney(rowMap.debit || rowMap.debit_amount || rowMap.dr || '0');
-      const credit = normalizeMoney(rowMap.credit || rowMap.credit_amount || rowMap.cr || '0');
-
-      const subsidiaryType = String(rowMap.subsidiary_type || rowMap.sub_type || '').trim();
-      const subsidiaryId = String(rowMap.subsidiary_id || rowMap.sub_id || '').trim();
-
-      const resolvedAccount = accountCode ? accountLookup.get(accountCode.toLowerCase()) : undefined;
-      const resolvedMember = memberKey ? memberLookup.get(memberKey.toLowerCase()) : undefined;
-
-      let lineError: string | undefined;
-      if (!postingDate) {
-        lineError = `Row ${i + 1}: Invalid or missing posting_date (use YYYY-MM-DD)`;
-      } else if (!accountCode || !resolvedAccount) {
-        lineError = `Row ${i + 1}: GL account "${accountCode || '(blank)'}" not found in Chart of Accounts`;
-      } else if (Number.isNaN(debit) || Number.isNaN(credit) || debit < 0 || credit < 0) {
-        lineError = `Row ${i + 1}: Invalid negative or non-numeric debit/credit`;
-      } else if ((debit === 0 && credit === 0) || (debit > 0 && credit > 0)) {
-        lineError = `Row ${i + 1}: Line must have either Debit > 0 or Credit > 0 (not both)`;
-      } else if (memberKey && !resolvedMember) {
-        lineError = `Row ${i + 1}: Member "${memberKey}" not found`;
-      }
-
-      parsedLines.push({
-        rowNumber: i + 1,
-        voucher_number: voucherNo,
-        voucher_type: voucherType,
-        posting_date: postingDate,
-        branch_key: branchKey,
-        description,
-        member_key: memberKey,
-        reference_id: referenceId,
-        account_code: accountCode,
-        resolvedAccount,
-        resolvedMember,
-        debit: Number.isNaN(debit) ? 0 : debit,
-        credit: Number.isNaN(credit) ? 0 : credit,
-        subsidiary_type: subsidiaryType,
-        subsidiary_id: subsidiaryId,
-        line_error: lineError
+      lineSpecs.forEach(spec => {
+        if (!spec.accountCode && !spec.debitRaw && !spec.creditRaw && lineSpecs.length > 1) return;
+        const debit = normalizeMoney(spec.debitRaw || '0');
+        const credit = normalizeMoney(spec.creditRaw || '0');
+        const resolvedAccount = spec.accountCode ? accountLookup.get(spec.accountCode.toLowerCase()) : undefined;
+        let lineError: string | undefined;
+        if (Number.isNaN(debit) || Number.isNaN(credit) || debit < 0 || credit < 0) {
+          lineError = `Row ${rowIndex + 2}: Invalid negative or non-numeric debit/credit`;
+        } else if ((debit === 0 && credit === 0) || (debit > 0 && credit > 0)) {
+          lineError = `Row ${rowIndex + 2}: Line must have either Debit > 0 or Credit > 0 (not both)`;
+        } else if (!spec.accountCode || !resolvedAccount) {
+          lineError = `Row ${rowIndex + 2}: GL account "${spec.accountCode || '(blank)'}" not found in Chart of Accounts`;
+        } else if (memberKey && !member) {
+          lineError = `Row ${rowIndex + 2}: Member "${memberKey}" not found`;
+        } else if (customFieldValues.__invalid_json) {
+          lineError = `Row ${rowIndex + 2}: custom_field_values must contain a valid JSON object`;
+        }
+        parsedLines.push({
+          rowNumber: rowIndex + 2,
+          voucher_number: metadata.voucherNo,
+          voucher_type: metadata.voucherType,
+          posting_date: metadata.postingDate,
+          branch_key: metadata.branchKey,
+          description: metadata.description,
+          member_key: memberKey,
+          reference_id: metadata.referenceId,
+          account_code: spec.accountCode,
+          resolvedAccount,
+          resolvedMember: member,
+          debit: Number.isNaN(debit) ? 0 : debit,
+          credit: Number.isNaN(credit) ? 0 : credit,
+          subsidiary_type: metadata.subsidiaryType,
+          subsidiary_id: metadata.subsidiaryId,
+          line_error: lineError
+        });
       });
-    }
+    });
 
     // Group lines into journal vouchers
     const groups = new Map<string, ParsedCsvLine[]>();
     parsedLines.forEach(pl => {
       const key = pl.voucher_number
         ? `V:${pl.voucher_number}`
-        : `G:${pl.posting_date}|${pl.voucher_type}|${pl.description.toLowerCase()}`;
+        : `G:${pl.posting_date}|${pl.voucher_type}|${pl.branch_key.toLowerCase()}|${pl.description.toLowerCase()}|${pl.reference_id.toLowerCase()}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(pl);
     });
@@ -384,9 +555,32 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     const previews: GroupedVoucherPreview[] = [];
     groups.forEach((vLines, groupKey) => {
       const first = vLines[0];
+      const metadata = rowMeta.get(first.rowNumber) || {
+        voucherNo: first.voucher_number,
+        voucherType: first.voucher_type,
+        postingDate: first.posting_date,
+        branchKey: first.branch_key,
+        description: first.description,
+        memberKey: first.member_key,
+        referenceId: first.reference_id,
+        referenceType: '',
+        customFieldValues: {},
+        subsidiaryId: first.subsidiary_id,
+        subsidiaryType: first.subsidiary_type
+      };
       const errors: string[] = [];
+      const groupMetadata = Array.from(new Set(vLines.map(line => line.rowNumber)))
+        .map(rowNumber => rowMeta.get(rowNumber))
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+      const distinctValues = (field: 'voucherType' | 'postingDate' | 'branchKey' | 'description' | 'referenceId' | 'referenceType') =>
+        new Set(groupMetadata.map(entry => String(entry[field] || '').trim().toLowerCase()).filter(Boolean)).size;
+      if (distinctValues('voucherType') > 1 || distinctValues('postingDate') > 1 ||
+          distinctValues('branchKey') > 1 || distinctValues('description') > 1 ||
+          distinctValues('referenceId') > 1 || distinctValues('referenceType') > 1) {
+        errors.push('Rows with the same voucher number must have matching date, type, branch, description, and reference.');
+      }
 
-      if (!first.description) {
+      if (!metadata.description) {
         errors.push('Missing journal particulars / description');
       }
       if (vLines.length < 2) {
@@ -396,6 +590,10 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
       vLines.forEach(l => {
         if (l.line_error) errors.push(l.line_error);
       });
+      if (!metadata.postingDate) errors.push(`Row ${first.rowNumber}: Invalid or missing posting date (use YYYY-MM-DD)`);
+      if (metadata.branchKey && !branchLookup.has(metadata.branchKey.toLowerCase())) {
+        errors.push(`Row ${first.rowNumber}: Branch "${metadata.branchKey}" was not found`);
+      }
 
       const totalDebit = Number(vLines.reduce((s, l) => s + l.debit, 0).toFixed(2));
       const totalCredit = Number(vLines.reduce((s, l) => s + l.credit, 0).toFixed(2));
@@ -407,26 +605,33 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
         errors.push(`Unbalanced voucher: Debit ₱${totalDebit.toLocaleString()} != Credit ₱${totalCredit.toLocaleString()} (Variance: ₱${variance.toLocaleString()})`);
       }
 
-      const matchedBranch = first.branch_key
-        ? branchLookup.get(first.branch_key.toLowerCase())
+      const matchedBranch = metadata.branchKey
+        ? branchLookup.get(metadata.branchKey.toLowerCase())
         : branchLookup.get(defaultBranchId.toLowerCase());
       const resolvedBranch = matchedBranch || branches.find(b => b.id === defaultBranchId) || branches[0];
 
       const memberLine = vLines.find(l => l.resolvedMember);
 
+      const groupedCustomFieldValues: Record<string, string> = {};
+      Array.from(new Set(vLines.map(line => line.rowNumber))).forEach(rowNumber => {
+        Object.assign(groupedCustomFieldValues, rowMeta.get(rowNumber)?.customFieldValues || {});
+      });
+
       previews.push({
         groupKey,
-        voucher_number: first.voucher_number || undefined,
-        voucher_type: first.voucher_type,
-        posting_date: first.posting_date,
+        voucher_number: metadata.voucherNo || undefined,
+        voucher_type: metadata.voucherType,
+        posting_date: metadata.postingDate,
         branch_id: resolvedBranch?.id || defaultBranchId,
         branch_name: resolvedBranch?.name || 'Main Branch',
-        description: first.description || '(No Description)',
+        description: metadata.description || '(No Description)',
         member_id: memberLine?.resolvedMember?.id,
         member_label: memberLine?.resolvedMember
           ? `${memberLine.resolvedMember.member_no} · ${memberLine.resolvedMember.first_name} ${memberLine.resolvedMember.last_name}`
           : undefined,
-        reference_id: first.reference_id || undefined,
+        reference_id: metadata.referenceId || undefined,
+        reference_type: metadata.referenceType || undefined,
+        custom_field_values: groupedCustomFieldValues,
         lines: vLines,
         totalDebit,
         totalCredit,
@@ -437,7 +642,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     });
 
     return previews;
-  }, [csvRawText, accountLookup, memberLookup, branchLookup, defaultBranchId, branches]);
+  }, [parsedCsv, columnMappings, accountLookup, memberLookup, branchLookup, defaultBranchId, branches]);
 
   const stats = useMemo(() => {
     const total = groupedVouchers.length;
@@ -491,14 +696,10 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     const sampleMemberNo = members[0]?.member_no || '';
     const branchCode = branches.find(b => b.id === defaultBranchId)?.code || branches[0]?.code || '';
     const today = new Date().toISOString().split('T')[0];
-    const stamp = Date.now().toString().slice(-4);
-
     const rows = [
-      SAMPLE_JOURNAL_CSV_ROWS[0],
-      [`IMP-JV-${stamp}-1`, 'JV', today, branchCode, 'Office supplies and printing expenses', expCode, '1250.00', '0.00', '', `INV-${stamp}`, '', ''],
-      [`IMP-JV-${stamp}-1`, 'JV', today, branchCode, 'Office supplies and printing expenses', cashCode, '0.00', '1250.00', '', `INV-${stamp}`, '', ''],
-      [`IMP-OR-${stamp}-2`, 'OR', today, branchCode, 'Member service fee collection', cashCode, '500.00', '0.00', sampleMemberNo, `OR-${stamp}`, sampleMemberNo ? 'Member' : '', sampleMemberNo],
-      [`IMP-OR-${stamp}-2`, 'OR', today, branchCode, 'Member service fee collection', revCode, '0.00', '500.00', sampleMemberNo, `OR-${stamp}`, sampleMemberNo ? 'Member' : '', sampleMemberNo]
+      ['voucher_type', 'posting_date', 'branch_id', 'member_id_or_payee_or_payor', 'Particulars', 'debit_account_id', 'credit_account_id', 'debit_amount', 'credit_amount'],
+      ['OR', today, branchCode, sampleMemberNo, 'Member service fee collection', cashCode, revCode, '500.00', '500.00'],
+      ['JV', today, branchCode, '', 'Office supplies and printing expenses', expCode, cashCode, '1250.00', '1250.00']
     ];
 
     const csvString = rows.map(row =>
@@ -526,6 +727,25 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   };
 
   const handleImportSubmit = async () => {
+    const mappedTargets = new Set<string>();
+    const duplicateStandardField = columnMappings.find(mapping => {
+      if (mapping.targetCategory !== 'standard' && mapping.targetCategory !== 'existing_custom') return false;
+      const target = mapping.targetCategory === 'standard'
+        ? `standard:${mapping.targetField}`
+        : `custom:${normalizeHeader(mapping.targetField)}`;
+      if (mappedTargets.has(target)) return true;
+      mappedTargets.add(target);
+      return false;
+    });
+    if (duplicateStandardField) {
+      setSubmitError(`More than one CSV column maps to "${duplicateStandardField.fieldLabel}". Remap or skip the duplicate column.`);
+      return;
+    }
+    if (columnMappings.some(mapping => mapping.targetCategory === 'new_custom' && !mapping.fieldLabel.trim())) {
+      setSubmitError('Every new custom field needs a label before importing.');
+      return;
+    }
+
     const validVouchers = groupedVouchers.filter(v => v.isValid);
     if (validVouchers.length === 0) {
       setSubmitError('No valid balanced journal vouchers available to import.');
@@ -537,6 +757,22 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     setImportResult(null);
 
     try {
+      const definitionsByKey = new Map<string, {
+        field_name: string;
+        field_label: string;
+        field_type: string;
+      }>();
+      columnMappings
+        .filter(mapping => mapping.targetCategory === 'new_custom')
+        .forEach(mapping => {
+          const fieldName = normalizeHeader(mapping.targetField || mapping.normalizedKey);
+          definitionsByKey.set(fieldName, {
+            field_name: fieldName,
+            field_label: mapping.fieldLabel || formatKeyLabel(fieldName),
+            field_type: mapping.fieldType
+          });
+        });
+      const newCustomFieldDefinitions = Array.from(definitionsByKey.values());
       const payloadEntries = validVouchers.map(v => ({
         voucher_number: v.voucher_number,
         voucher_type: v.voucher_type,
@@ -545,7 +781,8 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
         description: v.description,
         member_id: v.member_id || undefined,
         reference_id: v.reference_id || undefined,
-        reference_type: 'JOURNAL_IMPORT',
+        custom_field_values: v.custom_field_values,
+        reference_type: v.reference_type || 'JOURNAL_IMPORT',
         lines: v.lines.map(l => ({
           account_id: l.resolvedAccount!.id,
           account_code: String(l.resolvedAccount!.account_code || l.resolvedAccount!.code || l.account_code),
@@ -558,6 +795,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
 
       const res = await api.importJournalsCsv({
         entries: payloadEntries,
+        custom_field_definitions: newCustomFieldDefinitions,
         branch_id: defaultBranchId,
         performed_by: currentUser?.name || currentUser?.username || 'admin'
       });
@@ -582,9 +820,51 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
   const resetModal = () => {
     setFile(null);
     setCsvRawText('');
+    setColumnMappings([]);
     setImportResult(null);
     setSubmitError(null);
     setExpandedVouchers(new Set());
+  };
+
+  const getMappingSelectionValue = (mapping: JournalColumnMapping) =>
+    mapping.targetCategory === 'skip'
+      ? 'skip:'
+      : `${mapping.targetCategory}:${mapping.targetField}`;
+
+  const handleMappingTargetChange = (index: number, value: string) => {
+    const separatorIndex = value.indexOf(':');
+    const category = value.slice(0, separatorIndex) as JournalColumnMapping['targetCategory'];
+    const targetField = value.slice(separatorIndex + 1);
+    setColumnMappings(previous => previous.map((mapping, mappingIndex) => {
+      if (mappingIndex !== index) return mapping;
+      if (category === 'standard') {
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField,
+          fieldLabel: formatKeyLabel(targetField)
+        };
+      }
+      if (category === 'existing_custom') {
+        const field = existingCustomMap.get(normalizeHeader(targetField));
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField: String(field?.field_key || field?.field_name || targetField),
+          fieldLabel: String(field?.field_label || field?.label || formatKeyLabel(targetField)),
+          fieldType: (field?.field_type as JournalColumnMapping['fieldType']) || 'Text'
+        };
+      }
+      if (category === 'new_custom') {
+        return {
+          ...mapping,
+          targetCategory: category,
+          targetField,
+          fieldLabel: mapping.fieldLabel || formatKeyLabel(targetField)
+        };
+      }
+      return { ...mapping, targetCategory: 'skip', targetField: '' };
+    }));
   };
 
   const formatPeso = (val: number) =>
@@ -630,7 +910,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
                 <span>Double-Entry Voucher Grouping & Required Columns</span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Rows sharing the same <span className="font-mono text-slate-200">voucher_number</span> (or same date + type + description) are grouped into one balanced journal voucher. Required: <span className="font-mono text-slate-200">posting_date, description, account_code, debit, credit</span>. Optional: <span className="font-mono text-slate-200">voucher_type (JV/OR/CD), branch, member_no, subsidiary_type, subsidiary_id</span>.
+                Supports one-row vouchers with <span className="font-mono text-slate-200">debit_account_id, credit_account_id, debit_amount, credit_amount</span>, and traditional one-line-per-account CSVs. Rows sharing a <span className="font-mono text-slate-200">voucher_number</span> are grouped; without one, date + type + description are used. Map your columns before previewing.
               </p>
             </div>
 
@@ -744,6 +1024,120 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
               )}
             </div>
           </div>
+
+          {parsedCsv.headers.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Map CSV Columns</h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Unrecognized columns are saved as journal-entry custom fields. Select a subsidiary ledger type for the mapped ledger value.
+                  </p>
+                </div>
+                <span className="text-[10px] text-slate-500">{columnMappings.length} columns detected</span>
+              </div>
+              <div className="border border-slate-800 rounded-2xl overflow-hidden bg-slate-950">
+                <div className="max-h-72 overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-900 text-slate-400 sticky top-0 uppercase text-[10px] tracking-wide">
+                      <tr>
+                        <th className="py-2.5 px-3">CSV column</th>
+                        <th className="py-2.5 px-3">Sample</th>
+                        <th className="py-2.5 px-3">Map to</th>
+                        <th className="py-2.5 px-3">Subsidiary ledger</th>
+                        <th className="py-2.5 px-3">Custom field label / type</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {columnMappings.map((mapping, index) => (
+                        <tr key={mapping.rawHeader}>
+                          <td className="px-3 py-2 font-mono text-white">{mapping.rawHeader}</td>
+                          <td className="px-3 py-2 text-slate-400 font-mono max-w-40 truncate" title={mapping.sampleValue}>
+                            {mapping.sampleValue || <span className="text-slate-600 italic">Empty</span>}
+                          </td>
+                          <td className="px-3 py-2">
+                            <select
+                              aria-label={`Map CSV column ${mapping.rawHeader}`}
+                              value={getMappingSelectionValue(mapping)}
+                              onChange={event => handleMappingTargetChange(index, event.target.value)}
+                              className="max-w-64 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="skip:">Skip / Ignore</option>
+                              <optgroup label="Journal entry and line fields">
+                                {JOURNAL_STANDARD_FIELDS.map(field => (
+                                  <option key={field.key} value={`standard:${field.key}`}>{field.label}</option>
+                                ))}
+                              </optgroup>
+                              {existingCustomMap.size > 0 && (
+                                <optgroup label="Existing journal custom fields">
+                                  {Array.from(existingCustomMap.entries()).map(([key, field]) => (
+                                    <option key={key} value={`existing_custom:${key}`}>
+                                      {field.field_label || field.label || formatKeyLabel(key)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <option value={`new_custom:${mapping.normalizedKey}`}>
+                                Save as new custom field: {formatKeyLabel(mapping.normalizedKey)}
+                              </option>
+                            </select>
+                          </td>
+                          <td className="px-3 py-2">
+                            {mapping.targetCategory === 'standard' && mapping.targetField === 'subsidiary_id' ? (
+                              <select
+                                aria-label={`Subsidiary ledger type for ${mapping.rawHeader}`}
+                                value={mapping.subsidiaryType}
+                                onChange={event => setColumnMappings(previous => previous.map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, subsidiaryType: event.target.value } : item
+                                ))}
+                                className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                              >
+                                {['Member', 'Payee', 'Payor', 'Loan', 'Cash', 'Share Capital', 'Other'].map(type => (
+                                  <option key={type} value={type}>{type}</option>
+                                ))}
+                              </select>
+                            ) : mapping.targetCategory === 'standard' && mapping.targetField === 'subsidiary_type' ? (
+                              <span className="text-slate-500">From CSV</span>
+                            ) : <span className="text-slate-600">—</span>}
+                          </td>
+                          <td className="px-3 py-2">
+                            {mapping.targetCategory === 'new_custom' ? (
+                              <div className="flex gap-2">
+                                <input
+                                  aria-label={`Custom field label for ${mapping.rawHeader}`}
+                                  value={mapping.fieldLabel}
+                                  onChange={event => setColumnMappings(previous => previous.map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, fieldLabel: event.target.value } : item
+                                  ))}
+                                  className="w-32 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                                />
+                                <select
+                                  aria-label={`Custom field type for ${mapping.rawHeader}`}
+                                  value={mapping.fieldType}
+                                  onChange={event => setColumnMappings(previous => previous.map((item, itemIndex) =>
+                                    itemIndex === index
+                                      ? { ...item, fieldType: event.target.value as JournalColumnMapping['fieldType'] }
+                                      : item
+                                  ))}
+                                  className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                                >
+                                  {['Text', 'Number', 'Currency', 'Date', 'Phone', 'Email', 'Checkbox'].map(type => (
+                                    <option key={type} value={type}>{type}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">{mapping.fieldLabel}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Alerts */}
           {submitError && (
@@ -885,8 +1279,8 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
-                              {v.lines.map(l => (
-                                <tr key={l.rowNumber}>
+                              {v.lines.map((l, lineIndex) => (
+                                <tr key={`${l.rowNumber}-${lineIndex}`}>
                                   <td className="py-1.5 px-3 text-slate-400">#{l.rowNumber}</td>
                                   <td className="py-1.5 px-3 font-sans">
                                     <span className="font-mono text-emerald-400 mr-1.5">{l.account_code}</span>

@@ -7193,7 +7193,12 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     });
   }
 
-  const { entries: rawEntries, branch_id: defaultBranchId, performed_by } = req.body;
+  const {
+    entries: rawEntries,
+    custom_field_definitions: customFieldDefinitions,
+    branch_id: defaultBranchId,
+    performed_by
+  } = req.body;
   if (!Array.isArray(rawEntries) || rawEntries.length === 0) {
     return res.status(422).json({ success: false, error: 'At least one balanced journal entry is required to import.' });
   }
@@ -7499,6 +7504,52 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     });
   }
 
+  const registeredFields = db.getTable('custom_fields') || [];
+  const existingJournalFieldKeys = new Set(
+    registeredFields
+      .filter((field: any) => {
+        const entity = String(field.entity || field.entity_type || '').toLowerCase().replace(/[_\s]/g, '');
+        return entity === 'journalentry' || entity === 'journals' || entity === 'journal';
+      })
+      .map((field: any) => normalizeHeaderKey(String(field.field_key || field.field_name || '')))
+  );
+  if (Array.isArray(customFieldDefinitions)) {
+    for (const definition of customFieldDefinitions) {
+      const fieldKey = normalizeHeaderKey(String(definition?.field_name || definition?.field_key || ''));
+      const fieldLabel = String(definition?.field_label || definition?.label || formatLabelFromKey(fieldKey)).trim();
+      if (!fieldKey || !fieldLabel || existingJournalFieldKeys.has(fieldKey)) continue;
+      const acceptedTypes = ['Text', 'Number', 'Date', 'Currency', 'Checkbox', 'Phone', 'Email'];
+      const fieldType = acceptedTypes.includes(String(definition?.field_type))
+        ? String(definition.field_type)
+        : 'Text';
+      const customField = {
+        id: `cf_journal_${fieldKey}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        entity: 'JournalEntry',
+        entity_type: 'JournalEntry',
+        field_name: fieldKey,
+        field_key: fieldKey,
+        field_label: fieldLabel,
+        label: fieldLabel,
+        field_type: fieldType,
+        options: [],
+        required: false,
+        is_required: false,
+        default_value: '',
+        active: true,
+        created_at: new Date().toISOString()
+      };
+      db.insert('custom_fields', customField);
+      existingJournalFieldKeys.add(fieldKey);
+      db.recordAudit(
+        `Journal Custom Field Created from CSV: ${fieldLabel}`,
+        null,
+        customField,
+        actorName,
+        `Auto-created journal custom field from CSV import`
+      );
+    }
+  }
+
   db.recordAudit(
     'Journal Entries Batch Imported',
     { count: 0 },
@@ -7515,6 +7566,7 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
 
   return res.json({
     success: true,
+    count: createdEntries.length,
     inserted: createdEntries.length,
     skipped,
     errors,

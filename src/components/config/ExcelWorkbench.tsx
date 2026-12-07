@@ -423,6 +423,7 @@ export const ExcelWorkbench: React.FC<ExcelWorkbenchProps> = ({
   };
 
   const handleDelete = async (item: Record<string, any>) => {
+    console.log('exelworkbench.jsx')
     const label = item.name || item.level_name || item.label || item.module || item.account_code || item.code || item.id;
     if (!window.confirm(`Delete "${label}" from ${sheetTabs.find(tab => tab.id === activeSheet)?.name}?`)) return;
 

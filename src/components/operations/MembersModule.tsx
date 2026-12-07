@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import Notice, { ConfirmationModal } from '../Notice';
 import {
   Users,
   Plus,
@@ -20,7 +21,8 @@ import {
   Tag,
   Download,
   Upload,
-  UserCheck
+  UserCheck,
+  Trash2
 } from 'lucide-react';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { MemberTransactionReport } from '../reports/MemberTransactionReport';
@@ -106,6 +108,30 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     setSelectedBranch(newBranchId);
     if (onSelectBranch) {
       onSelectBranch(newBranchId);
+    }
+  };
+  const [selectedMember, setSelectedMember] = useState<any>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const handleDeleteMember = async (member:any) => {
+    setSelectedMember(member)
+    if (!selectedMember) return;
+
+    setIsDeleting(true);
+
+    try {
+      const res = await api.deleteMember(selectedMember.id);
+
+      if (res.success) {
+        setNotice('Member deleted successfully.');
+        loadMembers();
+      } else {
+        setNotice(res.message || 'Failed to delete member.');
+      }
+    } catch (error: any) {
+      setNotice(error?.message || 'Something went wrong.');
+    } finally {
+      setIsDeleting(false);
+      setSelectedMember(null);
     }
   };
 
@@ -196,6 +222,14 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           >
             <UserCheck className="w-3 h-3 text-emerald-400" />
             <span>Profile</span>
+          </button>
+          <button
+            onClick={() => handleDeleteMember(row)}
+            className="px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 hover:text-white rounded text-[11px] font-medium flex items-center space-x-1 border border-emerald-500/30 cursor-pointer transition shadow-xs"
+            title="View Member Profile & Attached Files"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete</span>
           </button>
           <button
             onClick={() => handleOpenEdit(row)}
@@ -381,6 +415,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
+      test
       <div className="bg-slate-900 rounded-2xl p-6 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -447,10 +482,18 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
         </div>
       </div>
 
-      {notice && (
+      {/* {notice && (
         <div className="p-4 bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 rounded-xl text-xs font-semibold">
           {notice}
         </div>
+      )} */}
+      {notice && (
+          <Notice
+            message={notice}
+            type="success"
+            duration="7000"
+            onClose={() => setNotice(null)}
+          />
       )}
 
       {/* Registration Modal Form */}
@@ -1246,6 +1289,20 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           setTimeout(() => setNotice(null), 5000);
         }}
       />
+      {/* delete confirmation */}
+      <>
+        <ConfirmationModal
+          isOpen={!!selectedMember}
+          title="Delete Member"
+          message={`Are you sure you want to delete ${selectedMember?.first_name} ${selectedMember?.last_name}? This action cannot be easily undone.`}
+          confirmText="Delete Member"
+          type="danger"
+          loading={isDeleting}
+          onConfirm={handleDeleteMember}
+          onCancel={() => setSelectedMember(null)}
+        />
+      </>
+
     </div>
   );
 };

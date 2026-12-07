@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import Notice,{ ConfirmationModal } from '../Notice';
 import {
   Plus,
   X,
@@ -132,13 +133,17 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
   useEffect(() => {
     if (propCustomFields !== undefined) return;
-    api.getCustomFields('JournalEntry')
-      .then(res => {
+    const loadJournalCustomFields = () => {
+      api.getCustomFields('JournalEntry').then(res => {
         if (res && Array.isArray(res.data)) {
           setLoadedCustomFields(res.data);
         }
       })
       .catch(err => console.error('Failed to load journal custom fields:', err));
+    };
+    loadJournalCustomFields();
+    window.addEventListener('coop:data-changed', loadJournalCustomFields);
+    return () => window.removeEventListener('coop:data-changed', loadJournalCustomFields);
   }, [propCustomFields]);
 
   const journalCustomFields = useMemo(() => {
@@ -910,6 +915,11 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     });
     setIsCreatingJV(true);
   };
+  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeType, setNoticeType] = useState<string | "success">("success");
+  const [isDeleteModalActive, setIsDeleteModalActive] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [journalId, setJournalId] = useState<boolean>(false);
 
   const deleteJournalEntry = async (entry: JournalEntry) => {
     if (!canEditJournals) {
@@ -917,15 +927,37 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     }
 
     const voucherNumber = entry.voucher_number || entry.id;
-    if (!window.confirm(`Permanently delete journal entry ${voucherNumber} and all of its lines? This cannot be undone.`)) {
-      return;
-    }
-
-    setErrorMsg(null);
-    const result = await api.deleteJournalEntry(entry.id);
-    setSuccessMsg(result.message || `Journal entry ${voucherNumber} deleted successfully.`);
-    setTimeout(() => setSuccessMsg(null), 5000);
+    setJournalId(voucherNumber);
+    setIsDeleteModalActive(true);
+    if(!isDeleteModalActive) return;
+    
+    // if (!window.confirm(`Permanently delete journal entry ${voucherNumber} and all of its lines? This cannot be undone.`)) {
+    //   return;
+    // }
   };
+  const confirm_delete_journal = async() => {
+    setErrorMsg(null);
+    //success,info,warning,error
+    setNoticeType('error');
+    try {
+      const result = await api.deleteJournalEntry(journalId);
+      // setSuccessMsg(result.message || `Journal entry ${journalId} deleted successfully.`);
+      setNotice(result.message || `Journal entry ${journalId} deleted successfully.`)
+      setTimeout(() => setSuccessMsg(null), 5000);
+      setIsLoading(true)
+    } catch (error) {
+      console.error(error)
+      setErrorMsg(error);
+    }finally{
+      setIsDeleteModalActive(false)
+     setTimeout(() => {
+        setIsLoading(false);
+        setNotice(null)
+        setNoticeType('success');
+      }, 3000);
+     
+    }
+  }
 
   const handlePostJV = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -988,10 +1020,12 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         setEditingJournalId(null);
         setEditingVoucherNumber(null);
         setSuccessMsg(`${label} ${res.data?.voucher_number || editingVoucherNumber} updated successfully.`);
+        setNotice(`${label} ${res.data?.voucher_number || editingVoucherNumber} updated successfully.`);
       } else {
         const res = await api.createManualJournal(payload);
         setIsCreatingJV(false);
         setSuccessMsg(`${label} ${res.data.voucher_number} posted successfully to the General Ledger.`);
+        setNotice(`${label} ${res.data.voucher_number} posted successfully to the General Ledger.`);
       }
 
       setTimeout(() => setSuccessMsg(null), 5000);
@@ -1049,6 +1083,14 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
   return (
     <div className="space-y-6">
+    {notice && (
+          <Notice
+            message={notice}
+            type={noticeType}
+            duration="5000"
+            onClose={() => setNotice(null)}
+          />
+      )}
       {/* Header and Branch / Action Controls */}
       <div className="bg-slate-900 rounded-2xl p-6 border border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
@@ -1894,6 +1936,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           accounts={accounts}
           branches={branches}
           members={propMembers && propMembers.length > 0 ? propMembers : membersList}
+          customFields={journalCustomFields}
           selectedBranchId={selectedBranch}
           currentUser={currentUser}
           onImportSuccess={(result) => {
@@ -2101,7 +2144,23 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
             </div>
           </div>
         </div>
+        
       )}
+        {/* delete confirmation */}
+      <>
+        
+
+        <ConfirmationModal
+          isOpen={isDeleteModalActive}
+          title="Delete Journal"
+          message={`Are you sure you want to delete ${journalId}? This action cannot be easily undone.`}
+          confirmText="Delete Journal"
+          type="danger"
+          loading={isDeleting}
+          onConfirm={confirm_delete_journal}
+          onCancel={() => setIsDeleteModalActive(false)}
+        />
+      </>
     </div>
   );
 };
