@@ -166,6 +166,12 @@ export interface Member {
   member_type_id: string;
   member_type_name?: string;
   membership_type?: string;
+  member_kind?: 'individual' | 'entity' | string;
+  is_entity?: boolean;
+  entity_name?: string;
+  entity_type?: string;
+  contact_person?: string;
+  registration_no?: string;
   first_name: string;
   last_name: string;
   middle_name?: string;
@@ -174,6 +180,7 @@ export interface Member {
   birthdate: string;
   email: string;
   phone: string;
+  contact_no?: string;
   photo_url?: string;
   id_photo_url?: string;
   tin_number?: string;

@@ -1399,6 +1399,8 @@ class ReportService
         $endDate = $filters['end_date'] ?? null;
         $status = $filters['status'] ?? null;
         $loanId = $filters['loan_id'] ?? null;
+        $glAccountCodeFilter = trim((string)($filters['gl_account_code'] ?? ''));
+        $glAccountIdFilter = trim((string)($filters['gl_account_id'] ?? ''));
 
         $period = null;
         if (!empty($periodId) && $periodId !== 'all') {
@@ -1413,6 +1415,27 @@ class ReportService
         $accounts = [];
         $allEntries = [];
         $coveredRefs = [];
+
+        $coaLookup = [];
+        try {
+            foreach ($this->db->query("SELECT id, account_code, name, normal_balance FROM chart_of_accounts")->fetchAll(PDO::FETCH_ASSOC) as $a) {
+                $coaLookup[(string)$a['id']] = $a;
+                if (!empty($a['account_code'])) {
+                    $coaLookup[(string)$a['account_code']] = $a;
+                }
+            }
+        } catch (\Throwable) {
+            $coaLookup = [];
+        }
+
+        $resolveCoaMeta = static function (string $fallbackCode, string $fallbackName) use ($coaLookup): array {
+            $found = $coaLookup[$fallbackCode] ?? $coaLookup["acc_{$fallbackCode}"] ?? null;
+            return [
+                'gl_account_id' => (string)($found['id'] ?? "acc_{$fallbackCode}"),
+                'account_code' => (string)($found['account_code'] ?? $fallbackCode),
+                'gl_account_name' => (string)($found['name'] ?? $fallbackName),
+            ];
+        };
 
         $kpis = [
             'total_loans_disbursed' => 0.0,
@@ -1456,6 +1479,7 @@ class ReportService
         // 1. LOAN SUBSIDIARY LEDGER
         // ---------------------------------------------------------
         if (in_array($ledgerType, ['all', 'loans', 'loan'], true)) {
+            $loanGl = $resolveCoaMeta('1210', 'Loans Receivable');
             $sqlLoans = "
                 SELECT 
                     l.*,
@@ -1554,7 +1578,9 @@ class ReportService
                     'ledger_type' => 'loan',
                     'subsidiary_type' => 'Loan',
                     'subsidiary_id' => $ln['id'],
-                    'account_code' => '1210',
+                    'account_code' => $loanGl['account_code'],
+                    'gl_account_id' => $loanGl['gl_account_id'],
+                    'gl_account_name' => $loanGl['gl_account_name'],
                     'member_id' => $ln['member_id'],
                     'member_name' => $memberName,
                     'member_no' => $ln['member_no'] ?: 'MEM-N/A',
@@ -1624,7 +1650,9 @@ class ReportService
                             'ledger_type' => 'loan',
                             'subsidiary_type' => 'Loan',
                             'subsidiary_id' => $ln['id'],
-                            'account_code' => '1210',
+                            'account_code' => $loanGl['account_code'],
+                            'gl_account_id' => $loanGl['gl_account_id'],
+                            'gl_account_name' => $loanGl['gl_account_name'],
                             'member_id' => $ln['member_id'],
                             'member_name' => $memberName,
                             'member_no' => $ln['member_no'] ?: 'MEM-N/A',
@@ -1661,6 +1689,9 @@ class ReportService
                     'ledger_type' => 'loan',
                     'subsidiary_type' => 'Loan',
                     'subsidiary_id' => $ln['id'],
+                    'account_code' => $loanGl['account_code'],
+                    'gl_account_id' => $loanGl['gl_account_id'],
+                    'gl_account_name' => $loanGl['gl_account_name'],
                     'member_id' => $ln['member_id'],
                     'member_no' => $ln['member_no'] ?: 'MEM-N/A',
                     'member_name' => $memberName,
@@ -1695,6 +1726,7 @@ class ReportService
         // 2. SAVINGS SUBSIDIARY LEDGER
         // ---------------------------------------------------------
         if (in_array($ledgerType, ['all', 'savings', 'deposit'], true)) {
+            $savGl = $resolveCoaMeta('2110', 'Savings Deposits Payable');
             $sqlSavings = "
                 SELECT 
                     sa.*,
@@ -1806,7 +1838,9 @@ class ReportService
                             'ledger_type' => 'savings',
                             'subsidiary_type' => 'Savings',
                             'subsidiary_id' => $sa['id'],
-                            'account_code' => '2110',
+                            'account_code' => $savGl['account_code'],
+                            'gl_account_id' => $savGl['gl_account_id'],
+                            'gl_account_name' => $savGl['gl_account_name'],
                             'member_id' => $sa['member_id'],
                             'member_name' => $memberName,
                             'member_no' => $sa['member_no'] ?: 'MEM-N/A',
@@ -1840,6 +1874,9 @@ class ReportService
                     'ledger_type' => 'savings',
                     'subsidiary_type' => 'Savings',
                     'subsidiary_id' => $sa['id'],
+                    'account_code' => $savGl['account_code'],
+                    'gl_account_id' => $savGl['gl_account_id'],
+                    'gl_account_name' => $savGl['gl_account_name'],
                     'member_id' => $sa['member_id'],
                     'member_no' => $sa['member_no'] ?: 'MEM-N/A',
                     'member_name' => $memberName,
@@ -1868,6 +1905,7 @@ class ReportService
         // 3. SHARE CAPITAL (CBU) SUBSIDIARY LEDGER
         // ---------------------------------------------------------
         if (in_array($ledgerType, ['all', 'share_capital', 'cbu'], true)) {
+            $cbuGl = $resolveCoaMeta('3110', 'Paid-Up Share Capital');
             $sqlCbu = "
                 SELECT 
                     sca.*,
@@ -1980,7 +2018,9 @@ class ReportService
                             'ledger_type' => 'share_capital',
                             'subsidiary_type' => 'Share Capital',
                             'subsidiary_id' => $sca['id'],
-                            'account_code' => '3110',
+                            'account_code' => $cbuGl['account_code'],
+                            'gl_account_id' => $cbuGl['gl_account_id'],
+                            'gl_account_name' => $cbuGl['gl_account_name'],
                             'member_id' => $sca['member_id'],
                             'member_name' => $memberName,
                             'member_no' => $sca['member_no'] ?: 'MEM-N/A',
@@ -2013,6 +2053,9 @@ class ReportService
                     'ledger_type' => 'share_capital',
                     'subsidiary_type' => 'Share Capital',
                     'subsidiary_id' => $sca['id'],
+                    'account_code' => $cbuGl['account_code'],
+                    'gl_account_id' => $cbuGl['gl_account_id'],
+                    'gl_account_name' => $cbuGl['gl_account_name'],
                     'member_id' => $sca['member_id'],
                     'member_no' => $sca['member_no'] ?: 'MEM-N/A',
                     'member_name' => $memberName,
@@ -2212,6 +2255,7 @@ class ReportService
                     }
                     $finalContra = count($contraParts) > 0 ? implode(' / ', $contraParts) : (count($fallbackParts) > 0 ? implode(' / ', $fallbackParts) : '-');
 
+                    $glAccountIdResolved = (string)($acc['id'] ?? ($accIdStr !== '' ? $accIdStr : "acc_{$accCode}"));
                     $bucketKey = $subTypeNorm . ':' . ($subIdRaw !== '' ? $subIdRaw : $accCode) . ':' . $accCode;
                     if (!isset($subGroups[$bucketKey])) {
                         $subGroups[$bucketKey] = [
@@ -2222,6 +2266,8 @@ class ReportService
                                 'subsidiary_type' => $subTypeNorm,
                                 'subsidiary_id' => $subIdRaw !== '' ? $subIdRaw : $accCode,
                                 'account_code' => $accCode,
+                                'gl_account_id' => $glAccountIdResolved,
+                                'gl_account_name' => $accName,
                                 'member_id' => $resolvedMember['id'] ?? $subIdRaw,
                                 'member_no' => $entityCode,
                                 'member_name' => $entityLabel,
@@ -2246,6 +2292,8 @@ class ReportService
                         'subsidiary_type' => $subTypeNorm,
                         'subsidiary_id' => $subIdRaw !== '' ? $subIdRaw : $accCode,
                         'account_code' => $accCode,
+                        'gl_account_id' => $glAccountIdResolved,
+                        'gl_account_name' => $accName,
                         'member_id' => $resolvedMember['id'] ?? $subIdRaw,
                         'member_name' => $entityLabel,
                         'member_no' => $entityCode,
@@ -2289,6 +2337,42 @@ class ReportService
             }
         }
 
+        // Optional GL Account filtering
+        $hasGlFilter = ($glAccountCodeFilter !== '' && strtolower($glAccountCodeFilter) !== 'all')
+            || ($glAccountIdFilter !== '' && strtolower($glAccountIdFilter) !== 'all');
+
+        if ($hasGlFilter) {
+            $strippedGlId = str_starts_with($glAccountIdFilter, 'acc_') ? substr($glAccountIdFilter, 4) : $glAccountIdFilter;
+            $resolvedGlObj = $coaLookup[$glAccountIdFilter] ?? $coaLookup[$glAccountCodeFilter] ?? $coaLookup[$strippedGlId] ?? null;
+            $filterCode = ($glAccountCodeFilter !== '' && strtolower($glAccountCodeFilter) !== 'all')
+                ? $glAccountCodeFilter
+                : (string)($resolvedGlObj['account_code'] ?? $strippedGlId);
+            $filterId = (string)($resolvedGlObj['id'] ?? (($glAccountIdFilter !== '' && strtolower($glAccountIdFilter) !== 'all') ? $glAccountIdFilter : ($filterCode !== '' ? "acc_{$filterCode}" : '')));
+
+            $matchesGlEntry = static function (array $e) use ($filterCode, $filterId): bool {
+                $eCode = (string)($e['account_code'] ?? '');
+                $eDestCode = (string)($e['destination_gl_code'] ?? '');
+                $eId = (string)($e['gl_account_id'] ?? '');
+                return ($filterCode !== '' && ($eCode === $filterCode || $eDestCode === $filterCode))
+                    || ($filterId !== '' && $eId === $filterId);
+            };
+
+            $filteredAccountsList = [];
+            foreach ($accounts as $acc) {
+                $accEntries = array_values(array_filter($acc['entries'] ?? [], $matchesGlEntry));
+                $accDirectMatch = ($filterCode !== '' && (string)($acc['account_code'] ?? '') === $filterCode)
+                    || ($filterId !== '' && (string)($acc['gl_account_id'] ?? '') === $filterId);
+                if (!$accDirectMatch && count($accEntries) === 0) {
+                    continue;
+                }
+                $acc['entries'] = $accEntries;
+                $acc['entries_count'] = count($accEntries);
+                $filteredAccountsList[] = $acc;
+            }
+            $accounts = $filteredAccountsList;
+            $allEntries = array_values(array_filter($allEntries, $matchesGlEntry));
+        }
+
         // Sort all entries chronologically
         usort($allEntries, function ($a, $b) {
             return strcmp((string)$a['date'], (string)$b['date']);
@@ -2317,6 +2401,8 @@ class ReportService
                 'start_date' => $effectiveStart,
                 'end_date' => $effectiveEnd,
                 'status' => $status,
+                'gl_account_code' => $glAccountCodeFilter !== '' ? $glAccountCodeFilter : 'all',
+                'gl_account_id' => $glAccountIdFilter !== '' ? $glAccountIdFilter : 'all',
             ],
             'summary' => $kpis,
             'accounts' => $accounts,

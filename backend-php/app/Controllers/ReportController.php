@@ -156,6 +156,8 @@ class ReportController extends BaseController
         }
         $status = $this->getQuery('status');
         $loanId = $this->getQuery('loan_id');
+        $glAccountCode = $this->getQuery('gl_account_code');
+        $glAccountId = $this->getQuery('gl_account_id');
 
         $report = $this->reports->getSubsidiaryLedger([
             'period_id' => $periodId,
@@ -166,6 +168,8 @@ class ReportController extends BaseController
             'end_date' => $endDate,
             'status' => $status,
             'loan_id' => $loanId,
+            'gl_account_code' => $glAccountCode,
+            'gl_account_id' => $glAccountId,
         ]);
 
         $this->success($report);

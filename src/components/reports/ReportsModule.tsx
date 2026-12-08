@@ -1340,6 +1340,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           branchId={selectedBranch}
           branches={branches}
           members={membersList}
+          glAccounts={accounts}
           currentUser={currentUser}
           coopProfile={coopProfile}
           periodId={resolvedPeriodScope.period_id}

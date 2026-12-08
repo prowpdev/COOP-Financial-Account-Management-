@@ -24,18 +24,22 @@ import {
   ChevronRight,
   ExternalLink,
   Clock,
-  FileSpreadsheet
+  FileSpreadsheet,
+  BookOpen,
+  RotateCcw
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { CoopProfile, User as UserType, Branch, Member } from '../../types';
+import { Account, CoopProfile, User as UserType, Branch, Member } from '../../types';
 import { PrintableSubsidiaryLedgerModal, SubsidiaryLedgerAccount, SubsidiaryLedgerEntry } from './PrintableSubsidiaryLedgerModal';
 import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
+import { formatMemberFullName } from '../operations/MemberExportModal';
 
 interface SubsidiaryLedgerReportProps {
   branchId?: string;
   branches?: Branch[];
   members?: Member[];
+  glAccounts?: Account[];
   currentUser?: UserType;
   coopProfile?: CoopProfile;
   periodId?: string;
@@ -47,10 +51,27 @@ interface SubsidiaryLedgerReportProps {
   hideHeader?: boolean;
 }
 
+const inferGlClassFromCode = (code?: string, explicitType?: string): 'Asset' | 'Liability' | 'Equity' | 'Revenue' | 'Expense' | 'Other' => {
+  const t = String(explicitType || '').toLowerCase();
+  if (t.includes('asset')) return 'Asset';
+  if (t.includes('liabilit')) return 'Liability';
+  if (t.includes('equity') || t.includes('capital')) return 'Equity';
+  if (t.includes('revenue') || t.includes('income')) return 'Revenue';
+  if (t.includes('expense') || t.includes('cost')) return 'Expense';
+  const firstChar = String(code || '').trim().charAt(0);
+  if (firstChar === '1') return 'Asset';
+  if (firstChar === '2') return 'Liability';
+  if (firstChar === '3') return 'Equity';
+  if (firstChar === '4') return 'Revenue';
+  if (firstChar === '5' || firstChar === '6') return 'Expense';
+  return 'Other';
+};
+
 export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
   branchId = 'all',
   branches = [],
   members = [],
+  glAccounts = [],
   currentUser,
   coopProfile,
   periodId,
@@ -61,14 +82,36 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
   onSelectMember,
   hideHeader = false
 }) => {
-  // Ledger Type filter: 'all' | 'loans' | 'savings' | 'share_capital'
+  // Ledger Type filter: 'all' | 'loans' | 'savings' | 'share_capital' | 'gl_subsidiary'
   const [ledgerType, setLedgerType] = useState<string>('all');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(propMemberId || 'all');
+  const [selectedGlAccount, setSelectedGlAccount] = useState<string>('all');
+  const [glClassFilter, setGlClassFilter] = useState<string>('all');
+  const [coaAccounts, setCoaAccounts] = useState<Account[]>(glAccounts);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dateScope, setDateScope] = useState<'all' | 'period'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'cards' | 'grid' | 'excel'>('excel');
   const [excelSubTab, setExcelSubTab] = useState<'entries' | 'accounts'>('entries');
+
+  // Synchronize COA list when parent passes accounts or fetch when standalone
+  useEffect(() => {
+    if (glAccounts && glAccounts.length > 0) {
+      setCoaAccounts(glAccounts);
+    } else {
+      let mounted = true;
+      api.getAccounts()
+        .then(res => {
+          if (mounted && Array.isArray(res?.data)) {
+            setCoaAccounts(res.data);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        mounted = false;
+      };
+    }
+  }, [glAccounts]);
 
   // Synchronize when parent passes member filter
   useEffect(() => {
@@ -88,13 +131,20 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
   const memberOptions: SearchableOption[] = useMemo(() => {
     return [
       { value: 'all', label: `All Members (${members.length})`, badge: 'All' },
-      ...members.map(m => ({
-        value: m.id,
-        label: `${m.first_name} ${m.last_name}`,
-        code: m.member_no || 'MEM',
-        description: m.address ? `${m.address} · ${m.contact_no || ''}` : (m.contact_no || ''),
-        searchTerms: `${m.member_no || ''} ${m.first_name || ''} ${m.last_name || ''} ${m.contact_no || ''} ${m.tin || ''}`
-      }))
+      ...members.map(m => {
+        const displayName = formatMemberFullName(m) || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+        const cfv = m.custom_field_values || {};
+        const entType = m.entity_type || cfv.entity_type || '';
+        const contactPerson = m.contact_person || cfv.contact_person || '';
+        return {
+          value: m.id,
+          label: displayName,
+          code: m.member_no || 'MEM',
+          type: (m.member_kind === 'entity' || m.is_entity) ? (entType || 'Entity') : undefined,
+          description: m.address ? `${m.address} · ${m.phone || m.contact_no || ''}` : (m.phone || m.contact_no || ''),
+          searchTerms: `${m.member_no || ''} ${displayName} ${m.first_name || ''} ${m.last_name || ''} ${entType} ${contactPerson} ${m.phone || m.contact_no || ''} ${m.tin || ''}`
+        };
+      })
     ];
   }, [members]);
 
@@ -189,31 +239,211 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
     setExpandedAccountIds(new Set());
   };
 
-  // Filter accounts by search query
+  // Build comprehensive GL Account options from Chart of Accounts + loaded SL postings
+  const glCatalogMap = useMemo(() => {
+    type GlCatalogItem = { code: string; id: string; name: string; type: string; postingCount: number };
+    const map = new Map<string, GlCatalogItem>();
+
+    coaAccounts.forEach(acc => {
+      const code = String(acc.code || acc.account_code || '').trim();
+      if (!code) return;
+      const cls = inferGlClassFromCode(code, acc.type || acc.account_type);
+      map.set(code, {
+        code,
+        id: acc.id,
+        name: acc.name || `Account ${code}`,
+        type: cls,
+        postingCount: 0
+      });
+    });
+
+    const ensureEntryCode = (rawCode?: string, rawName?: string, rawId?: string) => {
+      const code = String(rawCode || '').trim();
+      if (!code) return;
+      const existing = map.get(code);
+      if (existing) {
+        existing.postingCount += 1;
+      } else {
+        map.set(code, {
+          code,
+          id: rawId || `acc_${code}`,
+          name: rawName || `GL Account ${code}`,
+          type: inferGlClassFromCode(code),
+          postingCount: 1
+        });
+      }
+    };
+
+    allEntries.forEach(e => {
+      const primary = String(e.account_code || '').trim();
+      const dest = String(e.destination_gl_code || '').trim();
+      if (primary) {
+        ensureEntryCode(primary, e.gl_account_name || (primary === dest ? e.destination_gl_name : undefined), e.gl_account_id);
+      }
+      if (dest && dest !== primary) {
+        ensureEntryCode(dest, e.destination_gl_name);
+      }
+    });
+
+    accounts.forEach(acc => {
+      const code = String(acc.account_code || '').trim();
+      if (code && !map.has(code)) {
+        map.set(code, {
+          code,
+          id: acc.gl_account_id || `acc_${code}`,
+          name: acc.gl_account_name || acc.product_name || `GL Account ${code}`,
+          type: inferGlClassFromCode(code),
+          postingCount: 0
+        });
+      }
+    });
+
+    return map;
+  }, [coaAccounts, allEntries, accounts]);
+
+  const glAccountOptions: SearchableOption[] = useMemo(() => {
+    const allItems = Array.from(glCatalogMap.values()) as Array<{ code: string; id: string; name: string; type: string; postingCount: number }>;
+    const items = allItems
+      .filter(item => glClassFilter === 'all' || item.type === glClassFilter || item.code === selectedGlAccount)
+      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+
+    return [
+      {
+        value: 'all',
+        label: glClassFilter === 'all'
+          ? `All GL Accounts (${items.length})`
+          : `All ${glClassFilter} GL Accounts (${items.length})`,
+        badge: 'All'
+      },
+      ...items.map(item => ({
+        value: item.code,
+        label: item.name,
+        code: item.code,
+        type: item.type,
+        badge: item.postingCount > 0 ? `${item.postingCount} tx` : undefined,
+        searchTerms: `${item.code} ${item.name} ${item.type}`
+      }))
+    ];
+  }, [glCatalogMap, glClassFilter, selectedGlAccount]);
+
+  const selectedGlInfo = useMemo(() => {
+    if (selectedGlAccount === 'all') return null;
+    return glCatalogMap.get(selectedGlAccount) || {
+      code: selectedGlAccount,
+      id: `acc_${selectedGlAccount}`,
+      name: `GL ${selectedGlAccount}`,
+      type: inferGlClassFromCode(selectedGlAccount),
+      postingCount: 0
+    };
+  }, [selectedGlAccount, glCatalogMap]);
+
+  const activeGlFilterLabel = useMemo(() => {
+    if (selectedGlInfo) return `${selectedGlInfo.code} · ${selectedGlInfo.name}`;
+    if (glClassFilter !== 'all') return `${glClassFilter} Accounts`;
+    return '';
+  }, [selectedGlInfo, glClassFilter]);
+
+  const matchesGlCriteria = useCallback(
+    (itemCode?: string, destCode?: string, itemGlId?: string): boolean => {
+      const pCode = String(itemCode || '').trim();
+      const dCode = String(destCode || '').trim();
+      const gId = String(itemGlId || '').trim();
+
+      if (selectedGlAccount !== 'all') {
+        return (
+          pCode === selectedGlAccount ||
+          dCode === selectedGlAccount ||
+          (Boolean(selectedGlInfo?.id) && gId === selectedGlInfo?.id)
+        );
+      }
+
+      if (glClassFilter !== 'all') {
+        const pMatches = pCode !== '' && inferGlClassFromCode(pCode, glCatalogMap.get(pCode)?.type) === glClassFilter;
+        const dMatches = dCode !== '' && inferGlClassFromCode(dCode, glCatalogMap.get(dCode)?.type) === glClassFilter;
+        return pMatches || dMatches;
+      }
+
+      return true;
+    },
+    [selectedGlAccount, selectedGlInfo, glClassFilter, glCatalogMap]
+  );
+
+  // Filter accounts by GL account/class and search query
   const filteredAccounts = useMemo(() => {
-    if (!searchQuery.trim()) return accounts;
-    const q = searchQuery.toLowerCase();
-    return accounts.filter(acc =>
-      acc.account_number.toLowerCase().includes(q) ||
-      acc.member_name.toLowerCase().includes(q) ||
-      acc.member_no.toLowerCase().includes(q) ||
-      acc.product_name.toLowerCase().includes(q) ||
-      acc.entries.some(e => e.ref_no.toLowerCase().includes(q) || e.description.toLowerCase().includes(q))
-    );
-  }, [accounts, searchQuery]);
+    const hasGl = selectedGlAccount !== 'all' || glClassFilter !== 'all';
+    const q = searchQuery.trim().toLowerCase();
+
+    return accounts
+      .map(acc => {
+        const scopedEntries = hasGl
+          ? acc.entries.filter(e =>
+              matchesGlCriteria(
+                e.account_code || acc.account_code,
+                e.destination_gl_code,
+                e.gl_account_id || acc.gl_account_id
+              )
+            )
+          : acc.entries;
+
+        if (hasGl) {
+          const accDirectMatch = matchesGlCriteria(acc.account_code, acc.destination_gl_code, acc.gl_account_id);
+          if (scopedEntries.length === 0 && !(selectedGlAccount !== 'all' ? accDirectMatch : accDirectMatch)) {
+            return null;
+          }
+          if (scopedEntries.length === 0 && acc.entries.length > 0) {
+            return null;
+          }
+        }
+
+        const nextAcc: SubsidiaryLedgerAccount = hasGl
+          ? { ...acc, entries: scopedEntries, entries_count: scopedEntries.length }
+          : acc;
+
+        if (!q) return nextAcc;
+
+        const matchesSearch =
+          nextAcc.account_number.toLowerCase().includes(q) ||
+          nextAcc.member_name.toLowerCase().includes(q) ||
+          nextAcc.member_no.toLowerCase().includes(q) ||
+          nextAcc.product_name.toLowerCase().includes(q) ||
+          (nextAcc.account_code || '').toLowerCase().includes(q) ||
+          (nextAcc.gl_account_name || '').toLowerCase().includes(q) ||
+          nextAcc.entries.some(
+            e =>
+              e.ref_no.toLowerCase().includes(q) ||
+              e.description.toLowerCase().includes(q) ||
+              (e.account_code || '').toLowerCase().includes(q) ||
+              (e.destination_gl_account || '').toLowerCase().includes(q)
+          );
+
+        return matchesSearch ? nextAcc : null;
+      })
+      .filter((a): a is SubsidiaryLedgerAccount => a !== null);
+  }, [accounts, searchQuery, selectedGlAccount, glClassFilter, matchesGlCriteria]);
 
   // Filter entries for grid view
   const filteredEntries = useMemo(() => {
-    if (!searchQuery.trim()) return allEntries;
-    const q = searchQuery.toLowerCase();
-    return allEntries.filter(e =>
-      e.account_number.toLowerCase().includes(q) ||
-      e.member_name.toLowerCase().includes(q) ||
-      e.member_no.toLowerCase().includes(q) ||
-      e.ref_no.toLowerCase().includes(q) ||
-      e.description.toLowerCase().includes(q)
-    );
-  }, [allEntries, searchQuery]);
+    const hasGl = selectedGlAccount !== 'all' || glClassFilter !== 'all';
+    const q = searchQuery.trim().toLowerCase();
+
+    return allEntries.filter(e => {
+      if (hasGl && !matchesGlCriteria(e.account_code, e.destination_gl_code, e.gl_account_id)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        e.account_number.toLowerCase().includes(q) ||
+        e.member_name.toLowerCase().includes(q) ||
+        e.member_no.toLowerCase().includes(q) ||
+        e.ref_no.toLowerCase().includes(q) ||
+        e.description.toLowerCase().includes(q) ||
+        (e.account_code || '').toLowerCase().includes(q) ||
+        (e.gl_account_name || '').toLowerCase().includes(q) ||
+        (e.destination_gl_account || '').toLowerCase().includes(q) ||
+        (e.contra_gl_account || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allEntries, searchQuery, selectedGlAccount, glClassFilter, matchesGlCriteria]);
 
   const formatCurrency = (val: number | undefined) =>
     new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', minimumFractionDigits: 2 }).format(val || 0);
@@ -227,23 +457,24 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
     csvContent += `"Branch:","${branchId === 'all' ? 'All Branches' : branchId}"\r\n`;
     csvContent += `"Period:","${periodLabel}"\r\n`;
     csvContent += `"Ledger Scope:","${ledgerType.toUpperCase()}"\r\n`;
+    csvContent += `"GL Account Filter:","${activeGlFilterLabel || 'All GL Accounts'}"\r\n`;
     csvContent += `"Generated:","${new Date().toLocaleString()}"\r\n\r\n`;
 
-    csvContent += `"Account #","Ledger Type","Member Number","Member Name","Date","Ref / OR #","Description","Money Destination / Contra GL","Debit (PHP)","Credit (PHP)","Principal Paid (PHP)","Interest Paid (PHP)","Penalty / Fees (PHP)","Running Balance (PHP)"\r\n`;
+    csvContent += `"Account #","Ledger Type","Control GL Code","Member Number","Member Name","Date","Ref / OR #","Description","Money Destination / Contra GL","Debit (PHP)","Credit (PHP)","Principal Paid (PHP)","Interest Paid (PHP)","Penalty / Fees (PHP)","Running Balance (PHP)"\r\n`;
 
     filteredAccounts.forEach(acc => {
       acc.entries.forEach(e => {
         const mem = (acc.member_name || '').replace(/"/g, '""');
         const desc = (e.description || '').replace(/"/g, '""');
         const dest = (e.destination_gl_account || (e as any).contra_gl_account || ((e as any).destination_gl_code ? `${(e as any).destination_gl_code} - ${(e as any).destination_gl_name}` : '') || '').replace(/"/g, '""');
-        csvContent += `"${acc.account_number}","${acc.ledger_type}","${acc.member_no}","${mem}","${e.date}","${e.ref_no}","${desc}","${dest}",${e.debit || 0},${e.credit || 0},${e.principal_paid || 0},${e.interest_paid || 0},${(e.penalty_paid || 0) + (e.fee_paid || 0)},${e.running_balance || 0}\r\n`;
+        csvContent += `"${acc.account_number}","${acc.ledger_type}","${e.account_code || acc.account_code || ''}","${acc.member_no}","${mem}","${e.date}","${e.ref_no}","${desc}","${dest}",${e.debit || 0},${e.credit || 0},${e.principal_paid || 0},${e.interest_paid || 0},${(e.penalty_paid || 0) + (e.fee_paid || 0)},${e.running_balance || 0}\r\n`;
       });
     });
 
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `subsidiary_ledger_${ledgerType}_${Date.now()}.csv`);
+    link.setAttribute('download', `subsidiary_ledger_${ledgerType}_${selectedGlAccount !== 'all' ? selectedGlAccount + '_' : ''}${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -499,6 +730,22 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
       sortable: true,
       filterable: true,
       render: (v) => <span className="text-xs text-slate-300 font-medium">{v}</span>
+    },
+    {
+      key: 'account_code',
+      header: 'Control GL Account',
+      width: '170px',
+      sortable: true,
+      filterable: true,
+      render: (v, row) => {
+        const code = v || row.product_code || '-';
+        const glName = row.gl_account_name || '';
+        return (
+          <span className="font-mono text-xs text-slate-300 truncate block" title={`${code} ${glName}`}>
+            {code}{glName ? ` · ${glName}` : ''}
+          </span>
+        );
+      }
     },
     {
       key: 'status',
@@ -877,9 +1124,9 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
         </div>
 
         {/* Secondary Filters Bar */}
-        <div className="pt-2 border-t border-slate-800/80">
+        <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
           {!hideHeader ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               {/* Member Search / Selector */}
               <div>
                 <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 flex items-center justify-between">
@@ -894,7 +1141,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                       className="text-[9px] text-rose-400 hover:text-rose-300 font-normal cursor-pointer"
                       title="Clear Member Filter"
                     >
-                      Clear Filter
+                      Clear
                     </button>
                   )}
                 </label>
@@ -902,10 +1149,65 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                   options={memberOptions}
                   value={selectedMemberId}
                   onChange={handleMemberChange}
-                  placeholder="Search member name or ID..."
-                  searchPlaceholder="Type member name, ID, or phone..."
+                  placeholder="Search member or entity..."
+                  searchPlaceholder="Type name, entity, ID..."
                   alwaysShowSearch={true}
                   icon={<User className="w-3.5 h-3.5 text-emerald-400" />}
+                  buttonClassName="py-1.5 text-xs bg-slate-950"
+                />
+              </div>
+
+              {/* GL Account Class Filter */}
+              <div>
+                <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 flex items-center space-x-1">
+                  <Filter className="w-3 h-3 text-emerald-400" />
+                  <span>GL Class</span>
+                </label>
+                <select
+                  value={glClassFilter}
+                  onChange={(e) => setGlClassFilter(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  <option value="all">All GL Classes</option>
+                  <option value="Asset">Assets (1xxx)</option>
+                  <option value="Liability">Liabilities (2xxx)</option>
+                  <option value="Equity">Equity / CBU (3xxx)</option>
+                  <option value="Revenue">Revenue (4xxx)</option>
+                  <option value="Expense">Expenses (5xxx)</option>
+                </select>
+              </div>
+
+              {/* Specific GL Account Filter */}
+              <div>
+                <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 flex items-center justify-between">
+                  <span className="flex items-center space-x-1">
+                    <BookOpen className="w-3 h-3 text-emerald-400" />
+                    <span>GL Account</span>
+                  </span>
+                  {(selectedGlAccount !== 'all' || glClassFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedGlAccount('all');
+                        setGlClassFilter('all');
+                      }}
+                      className="text-[9px] text-rose-400 hover:text-rose-300 font-normal cursor-pointer"
+                      title="Clear GL Filter"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </label>
+                <SearchableSelect
+                  options={glAccountOptions}
+                  value={selectedGlAccount}
+                  onChange={setSelectedGlAccount}
+                  placeholder="All GL Accounts..."
+                  searchPlaceholder="Search GL code or name..."
+                  alwaysShowSearch={true}
+                  showGLTypeBadge={true}
+                  clearable={true}
+                  icon={<BookOpen className="w-3.5 h-3.5 text-emerald-400" />}
                   buttonClassName="py-1.5 text-xs bg-slate-950"
                 />
               </div>
@@ -914,14 +1216,14 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
               <div>
                 <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 flex items-center space-x-1">
                   <Clock className="w-3 h-3 text-emerald-400" />
-                  <span>Ledger Movement Scope</span>
+                  <span>Movement Scope</span>
                 </label>
                 <select
                   value={dateScope}
                   onChange={(e) => setDateScope(e.target.value as any)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
                 >
-                  <option value="all">Complete History (All Movements)</option>
+                  <option value="all">Complete History (All)</option>
                   <option value="period">Current Cutoff ({periodName})</option>
                 </select>
               </div>
@@ -948,21 +1250,22 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
               {/* Search Input */}
               <div>
                 <label className="text-[10px] text-slate-400 uppercase font-semibold mb-1 block">
-                  Search Accounts or Vouchers
+                  Search Accounts / Refs
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="Search account #, OR #, notes..."
+                    placeholder="Account #, OR #, GL code..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                   {searchQuery && (
                     <button
+                      type="button"
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
                     >
                       ✕
                     </button>
@@ -971,10 +1274,63 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-              <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3">
+              <div className="flex flex-wrap items-end gap-3 flex-1">
+                {/* GL Account Class Filter */}
+                <div className="w-40">
+                  <label className="text-[11px] text-slate-300 font-medium mb-1 block">
+                    GL Class
+                  </label>
+                  <select
+                    value={glClassFilter}
+                    onChange={(e) => setGlClassFilter(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    <option value="all">All GL Classes</option>
+                    <option value="Asset">Assets (1xxx)</option>
+                    <option value="Liability">Liabilities (2xxx)</option>
+                    <option value="Equity">Equity / CBU (3xxx)</option>
+                    <option value="Revenue">Revenue (4xxx)</option>
+                    <option value="Expense">Expenses (5xxx)</option>
+                  </select>
+                </div>
+
+                {/* Specific GL Account Filter */}
+                <div className="w-64 sm:w-72">
+                  <label className="text-[11px] text-slate-300 font-medium mb-1 flex items-center justify-between">
+                    <span className="flex items-center space-x-1">
+                      <BookOpen className="w-3 h-3 text-emerald-400" />
+                      <span>Filter by GL Account</span>
+                    </span>
+                    {(selectedGlAccount !== 'all' || glClassFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGlAccount('all');
+                          setGlClassFilter('all');
+                        }}
+                        className="text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        Clear GL
+                      </button>
+                    )}
+                  </label>
+                  <SearchableSelect
+                    options={glAccountOptions}
+                    value={selectedGlAccount}
+                    onChange={setSelectedGlAccount}
+                    placeholder="All GL Accounts..."
+                    searchPlaceholder="Type GL code or account name..."
+                    alwaysShowSearch={true}
+                    showGLTypeBadge={true}
+                    clearable={true}
+                    icon={<BookOpen className="w-3.5 h-3.5 text-emerald-400" />}
+                    buttonClassName="py-1.5 text-xs bg-slate-950"
+                  />
+                </div>
+
                 {/* Status Filter */}
-                <div className="w-44">
+                <div className="w-40">
                   <label className="text-[11px] text-slate-300 font-medium mb-1 block">
                     Account Status
                   </label>
@@ -993,7 +1349,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                 </div>
 
                 {/* Search Input */}
-                <div className="w-64">
+                <div className="w-60">
                   <label className="text-[11px] text-slate-300 font-medium mb-1 block">
                     Particulars / Ref Search
                   </label>
@@ -1001,7 +1357,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="Search account #, ref #, particulars..."
+                      placeholder="Account #, ref #, particulars..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
@@ -1021,6 +1377,21 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
 
               {/* Dedicated Subsidiary Ledger CSV & Official Print Actions */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(selectedGlAccount !== 'all' || glClassFilter !== 'all' || statusFilter !== 'all' || searchQuery.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedGlAccount('all');
+                      setGlClassFilter('all');
+                      setStatusFilter('all');
+                      setSearchQuery('');
+                    }}
+                    className="flex items-center space-x-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-rose-400 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset SL Filters</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleExportCSV}
@@ -1063,7 +1434,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
           </div>
           <h3 className="text-sm font-bold text-white mb-1">No Accounts Match Criteria</h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Try resetting the ledger filter, clearing the member search query, or choosing a wider date range.
+            Try resetting the GL account or ledger filter, clearing the member search query, or choosing a wider date range.
           </p>
         </div>
       ) : viewMode === 'excel' ? (
@@ -1526,6 +1897,7 @@ export const SubsidiaryLedgerReport: React.FC<SubsidiaryLedgerReportProps> = ({
           endDate={endDate}
           branchName={activeBranchName}
           ledgerTypeFilter={ledgerType}
+          glAccountFilterLabel={activeGlFilterLabel || undefined}
           selectedAccount={printTargetAccount}
           accounts={filteredAccounts}
           summary={summary}

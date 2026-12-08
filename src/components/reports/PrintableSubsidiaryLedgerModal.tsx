@@ -6,6 +6,13 @@ export interface SubsidiaryLedgerAccount {
   id: string;
   account_number: string;
   ledger_type: 'loan' | 'savings' | 'share_capital' | string;
+  subsidiary_type?: string;
+  subsidiary_id?: string;
+  account_code?: string;
+  gl_account_id?: string;
+  gl_account_name?: string;
+  destination_gl_code?: string;
+  destination_gl_name?: string;
   member_id: string;
   member_no: string;
   member_name: string;
@@ -39,6 +46,15 @@ export interface SubsidiaryLedgerEntry {
   account_id: string;
   account_number: string;
   ledger_type: string;
+  subsidiary_type?: string;
+  subsidiary_id?: string;
+  account_code?: string;
+  gl_account_id?: string;
+  gl_account_name?: string;
+  destination_gl_code?: string;
+  destination_gl_name?: string;
+  destination_gl_account?: string;
+  contra_gl_account?: string;
   member_id: string;
   member_name: string;
   member_no: string;
@@ -66,6 +82,7 @@ interface PrintableSubsidiaryLedgerModalProps {
   endDate?: string;
   branchName: string;
   ledgerTypeFilter: string;
+  glAccountFilterLabel?: string;
   selectedAccount?: SubsidiaryLedgerAccount | null;
   accounts: SubsidiaryLedgerAccount[];
   summary: {
@@ -95,6 +112,7 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
   endDate,
   branchName,
   ledgerTypeFilter,
+  glAccountFilterLabel,
   selectedAccount,
   accounts,
   summary
@@ -150,6 +168,7 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
               </h2>
               <p className="text-xs text-slate-400">
                 Official CDA Audit-Grade Cooperative Statement · {periodName}
+                {glAccountFilterLabel ? ` · GL: ${glAccountFilterLabel}` : ''}
               </p>
             </div>
           </div>
@@ -228,6 +247,12 @@ export const PrintableSubsidiaryLedgerModal: React.FC<PrintableSubsidiaryLedgerM
               </h2>
               <div className="flex flex-wrap items-center justify-center gap-x-4 text-xs text-slate-400 print:text-slate-700 mt-1 font-mono">
                 <span>Branch: <strong className="text-slate-200 print:text-black">{branchName}</strong></span>
+                {glAccountFilterLabel && (
+                  <>
+                    <span>·</span>
+                    <span>GL Account: <strong className="text-slate-200 print:text-black">{glAccountFilterLabel}</strong></span>
+                  </>
+                )}
                 <span>·</span>
                 <span>Period: <strong className="text-slate-200 print:text-black">{startDate && endDate ? `${startDate} to ${endDate}` : periodName}</strong></span>
                 <span>·</span>

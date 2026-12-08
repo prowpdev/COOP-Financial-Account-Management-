@@ -45,12 +45,26 @@ export interface ExportColumnOption {
  *   first_name: "Rodrigo", middle_name: "", last_name: "Mendoza" -> "Mendoza, Rodrigo"
  */
 export function formatMemberFullName(
-  m: { first_name?: string; last_name?: string; middle_name?: string },
+  m: {
+    first_name?: string;
+    last_name?: string;
+    middle_name?: string;
+    member_kind?: string;
+    is_entity?: boolean;
+    entity_name?: string;
+    custom_field_values?: Record<string, any>;
+  },
   withPeriod: boolean = true
 ): string {
+  const kind = m.member_kind || m.custom_field_values?.member_kind;
+  const entityName = (m.entity_name || m.custom_field_values?.entity_name || '').trim();
   const last = (m.last_name || '').trim();
   const first = (m.first_name || '').trim();
   const middle = (m.middle_name || '').trim();
+
+  if (kind === 'entity' || m.is_entity === true || (entityName && !last)) {
+    return entityName || first || '';
+  }
 
   let mi = '';
   if (middle) {
@@ -60,7 +74,6 @@ export function formatMemberFullName(
     }
     mi = ` ${cleanMid}`;
   }
- ;
 
   if (last && first) {
     return `${last}, ${first}${mi}`;
@@ -142,6 +155,30 @@ export const MemberExportModal: React.FC<MemberExportModalProps> = ({
         getValue: m => m.member_type_name || 'Regular Member'
       },
       {
+        id: 'member_kind',
+        label: 'Member Category (Individual / Entity)',
+        category: 'core',
+        getValue: m => (m.member_kind === 'entity' || m.is_entity) ? 'Non-Person Entity' : 'Individual'
+      },
+      {
+        id: 'entity_type',
+        label: 'Entity Classification',
+        category: 'core',
+        getValue: m => m.entity_type || m.custom_field_values?.entity_type || ''
+      },
+      {
+        id: 'contact_person',
+        label: 'Authorized Representative / Contact Person',
+        category: 'personal',
+        getValue: m => m.contact_person || m.custom_field_values?.contact_person || ''
+      },
+      {
+        id: 'registration_no',
+        label: 'Agency / SEC / CDA Reg. No.',
+        category: 'compliance',
+        getValue: m => m.registration_no || m.custom_field_values?.registration_no || ''
+      },
+      {
         id: 'gender',
         label: 'Gender',
         category: 'personal',
@@ -167,7 +204,7 @@ export const MemberExportModal: React.FC<MemberExportModalProps> = ({
       },
       {
         id: 'address',
-        label: 'Residential Address',
+        label: 'Residential / Office Address',
         category: 'personal',
         getValue: m => m.address || ''
       },
@@ -195,9 +232,11 @@ export const MemberExportModal: React.FC<MemberExportModalProps> = ({
     // Dynamic custom fields (e.g. farm_hectares, primary_crop, barangay, monthly_income)
     const dynamicCols: ExportColumnOption[] = [];
     const seenKeys = new Set(coreCols.map(c => c.id));
-    // Also include 'tin_number' and 'notes' as already handled
+    // Also include 'tin_number', 'notes', and internal entity keys as already handled
     seenKeys.add('tin_number');
     seenKeys.add('notes');
+    seenKeys.add('entity_name');
+    seenKeys.add('is_entity');
 
     customFields.forEach(cf => {
       const key = cf.field_key || cf.field_name || '';

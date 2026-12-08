@@ -3321,7 +3321,23 @@ router.post('/members', (req: Request, res: Response) => {
     performed_by
   } = req.body;
 
-  if (!first_name || !last_name) {
+  const rawKind = String(req.body.member_kind || custom_field_values?.member_kind || '').trim().toLowerCase();
+  const isEntity =
+    rawKind === 'entity' ||
+    req.body.is_entity === true ||
+    req.body.is_entity === 'true' ||
+    (Boolean(req.body.entity_name || custom_field_values?.entity_name) && !String(last_name || '').trim());
+
+  const entityName = String(req.body.entity_name || custom_field_values?.entity_name || first_name || '').trim();
+  const entityType = String(req.body.entity_type || custom_field_values?.entity_type || '').trim();
+  const contactPerson = String(req.body.contact_person || custom_field_values?.contact_person || '').trim();
+  const registrationNo = String(req.body.registration_no || custom_field_values?.registration_no || '').trim();
+
+  if (isEntity) {
+    if (!entityName) {
+      return res.status(400).json({ success: false, error: 'Entity / Organization name is required' });
+    }
+  } else if (!String(first_name || '').trim() || !String(last_name || '').trim()) {
     return res.status(400).json({ success: false, error: 'First name and last name are required' });
   }
 
@@ -3332,16 +3348,29 @@ router.post('/members', (req: Request, res: Response) => {
   const tinNumber = req.body.tin_number || req.body.tin || custom_field_values?.tin_number || '';
   const notes = req.body.notes || req.body.member_notes || custom_field_values?.notes || '';
 
+  const normalizedFirstName = isEntity ? entityName : String(first_name).trim();
+  const normalizedLastName = isEntity ? '' : String(last_name).trim();
+  const normalizedMiddleName = isEntity ? '' : String(middle_name || '').trim();
+  const displayName = isEntity
+    ? entityName
+    : `${normalizedFirstName}${normalizedLastName ? ` ${normalizedLastName}` : ''}`.trim();
+
   const newMember = {
     id: `mem_${Date.now()}`,
     member_no: memberNo,
     branch_id: branch?.id || 'branch_tar',
     member_type_id: member_type_id || 'mt_regular',
-    first_name,
-    last_name,
-    middle_name: middle_name || '',
-    gender: gender || 'Female',
-    birthdate: birthdate || '1990-01-01',
+    member_kind: isEntity ? 'entity' : 'individual',
+    is_entity: isEntity,
+    entity_name: isEntity ? entityName : '',
+    entity_type: isEntity ? entityType : '',
+    contact_person: isEntity ? contactPerson : '',
+    registration_no: isEntity ? registrationNo : '',
+    first_name: normalizedFirstName,
+    last_name: normalizedLastName,
+    middle_name: normalizedMiddleName,
+    gender: isEntity ? (gender || 'Organization') : (gender || 'Female'),
+    birthdate: isEntity ? (birthdate || '') : (birthdate || '1990-01-01'),
     email: email || '',
     phone: phone || '',
     tin_number: tinNumber,
@@ -3352,6 +3381,13 @@ router.post('/members', (req: Request, res: Response) => {
     joined_date: new Date().toISOString().split('T')[0],
     custom_field_values: {
       ...(custom_field_values || {}),
+      member_kind: isEntity ? 'entity' : 'individual',
+      ...(isEntity ? {
+        entity_name: entityName,
+        ...(entityType ? { entity_type: entityType } : {}),
+        ...(contactPerson ? { contact_person: contactPerson } : {}),
+        ...(registrationNo ? { registration_no: registrationNo } : {})
+      } : {}),
       ...(tinNumber ? { tin_number: tinNumber } : {}),
       ...(notes ? { notes: notes } : {})
     }
@@ -3379,7 +3415,7 @@ router.post('/members', (req: Request, res: Response) => {
       id: `sca_${newMember.id}`,
       account_number: scaNo,
       member_id: newMember.id,
-      member_name: `${newMember.first_name} ${newMember.last_name}`,
+      member_name: displayName,
       branch_id: newMember.branch_id || 'branch_tar',
       par_value: 100,
       subscribed_shares: 100,
@@ -3409,13 +3445,13 @@ router.post('/members', (req: Request, res: Response) => {
       posting_date: newMember.joined_date,
       branch_id: newMember.branch_id,
       reference_id: orReceipt,
-      description: `Official Receipt ${orReceipt}: Initial Share Capital deposit (${initShares} shares) upon registration of ${newMember.first_name} ${newMember.last_name}`,
+      description: `Official Receipt ${orReceipt}: Initial Share Capital deposit (${initShares} shares) upon registration of ${displayName}`,
       performed_by: performed_by || 'System Administrator',
       cash_account_id: req.body.cash_account_id || 'cash_01',
       amount_breakdown: { total: initShareCapital },
       subsidiary: { type: 'Member', id: newMember.id },
       member_id: newMember.id,
-      member_name: `${newMember.first_name} ${newMember.last_name}`
+      member_name: displayName
     });
     db.insert('share_capital_transactions', {
       id: `sct_${Date.now()}`,
@@ -3452,27 +3488,67 @@ router.put('/members/:id', (req: Request, res: Response) => {
   const tinNumber = req.body.tin_number ?? req.body.tin ?? incomingCustom.tin_number ?? member.tin_number ?? member.tin ?? member.custom_field_values?.tin_number ?? '';
   const notes = req.body.notes ?? incomingCustom.notes ?? member.notes ?? member.custom_field_values?.notes ?? '';
 
-  const mergedCustom = {
+  const rawKind = String(req.body.member_kind ?? incomingCustom.member_kind ?? member.member_kind ?? member.custom_field_values?.member_kind ?? '').trim().toLowerCase();
+  const isEntity =
+    rawKind === 'entity' ||
+    req.body.is_entity === true ||
+    (req.body.is_entity === undefined && member.is_entity === true && rawKind !== 'individual');
+
+  const entityName = String(
+    req.body.entity_name ??
+    incomingCustom.entity_name ??
+    (isEntity ? (req.body.first_name ?? member.entity_name ?? member.first_name ?? '') : '')
+  ).trim();
+  const entityType = String(req.body.entity_type ?? incomingCustom.entity_type ?? member.entity_type ?? member.custom_field_values?.entity_type ?? '').trim();
+  const contactPerson = String(req.body.contact_person ?? incomingCustom.contact_person ?? member.contact_person ?? member.custom_field_values?.contact_person ?? '').trim();
+  const registrationNo = String(req.body.registration_no ?? incomingCustom.registration_no ?? member.registration_no ?? member.custom_field_values?.registration_no ?? '').trim();
+
+  const mergedCustom: Record<string, any> = {
     ...(member.custom_field_values || {}),
     ...incomingCustom,
+    member_kind: isEntity ? 'entity' : 'individual',
     ...(tinNumber ? { tin_number: tinNumber } : {}),
     ...(notes !== undefined ? { notes: notes } : {})
   };
+  if (isEntity) {
+    if (entityName) mergedCustom.entity_name = entityName;
+    mergedCustom.entity_type = entityType;
+    mergedCustom.contact_person = contactPerson;
+    mergedCustom.registration_no = registrationNo;
+  } else {
+    delete mergedCustom.entity_name;
+    delete mergedCustom.entity_type;
+    delete mergedCustom.contact_person;
+    delete mergedCustom.registration_no;
+  }
 
   const updated = {
     ...member,
     ...req.body,
     id: member.id,
     member_no: member.member_no, // Preserve original ID and member_no
+    member_kind: isEntity ? 'entity' : 'individual',
+    is_entity: isEntity,
+    entity_name: isEntity ? entityName : '',
+    entity_type: isEntity ? entityType : '',
+    contact_person: isEntity ? contactPerson : '',
+    registration_no: isEntity ? registrationNo : '',
+    first_name: isEntity && entityName ? entityName : (req.body.first_name ?? member.first_name),
+    last_name: isEntity ? '' : (req.body.last_name ?? member.last_name),
+    middle_name: isEntity ? '' : (req.body.middle_name ?? member.middle_name),
     tin_number: tinNumber,
     tin: tinNumber,
     notes: notes,
     custom_field_values: mergedCustom
   };
 
+  const displayName = isEntity
+    ? (updated.entity_name || updated.first_name)
+    : `${updated.first_name || ''} ${updated.last_name || ''}`.trim();
+
   db.update('members', m => m.id === member.id, () => updated);
   db.recordAudit(
-    `Member Profile Updated: ${updated.first_name} ${updated.last_name} (${updated.member_no})`,
+    `Member Profile Updated: ${displayName} (${updated.member_no})`,
     oldSnapshot,
     updated,
     req.body.performed_by || req.body.changed_by || 'Admin',
@@ -3491,6 +3567,12 @@ const MEMBERS_TABLE_COLUMNS = new Set([
   'member_no',
   'branch_id',
   'member_type_id',
+  'member_kind',
+  'is_entity',
+  'entity_name',
+  'entity_type',
+  'contact_person',
+  'registration_no',
   'first_name',
   'last_name',
   'middle_name',
@@ -3526,6 +3608,27 @@ const STANDARD_COLUMN_ALIASES: Record<string, string> = {
   member_number: 'member_no',
   member_no: 'member_no',
   member_code: 'member_no',
+  member_kind: 'member_kind',
+  record_type: 'member_kind',
+  member_category: 'member_kind',
+  is_entity: 'is_entity',
+  entity_name: 'entity_name',
+  agency_name: 'entity_name',
+  organization_name: 'entity_name',
+  company_name: 'entity_name',
+  org_name: 'entity_name',
+  entity_type: 'entity_type',
+  entity_category: 'entity_type',
+  organization_type: 'entity_type',
+  contact_person: 'contact_person',
+  representative: 'contact_person',
+  contact_rep: 'contact_person',
+  registration_no: 'registration_no',
+  registration_number: 'registration_no',
+  reg_no: 'registration_no',
+  sec_no: 'registration_no',
+  cda_no: 'registration_no',
+  dti_no: 'registration_no',
   branch: 'branch_name',
   branch_code: 'branch_code',
   branch_name: 'branch_name',
@@ -3977,26 +4080,51 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         return '';
       };
 
-      // Name resolution
+      // Entity / Name resolution
+      const rawKindCsv = getVal('member_kind', 'record_type', 'member_category').toLowerCase();
+      const rawIsEntityCsv = getVal('is_entity').toLowerCase();
+      let entityName = getVal('entity_name', 'agency_name', 'organization_name', 'company_name', 'org_name');
+      const entityType = getVal('entity_type', 'entity_category', 'organization_type');
+      const contactPerson = getVal('contact_person', 'representative', 'contact_rep');
+      const registrationNo = getVal('registration_no', 'registration_number', 'reg_no', 'sec_no', 'cda_no', 'dti_no');
+
       let firstName = getVal('first_name', 'firstname', 'fname', 'given_name');
       let lastName = getVal('last_name', 'lastname', 'lname', 'surname', 'family_name');
       let middleName = getVal('middle_name', 'middlename', 'mname', 'middle_initial', 'mi');
       const fullName = getVal('full_name', 'name', 'member_name');
 
-      if ((!firstName || !lastName) && fullName) {
-        const parsedName = parseFullName(fullName);
-        if (!firstName) firstName = parsedName.first;
-        if (!lastName) lastName = parsedName.last;
-        if (!middleName) middleName = parsedName.middle;
-      }
+      const isEntityRow =
+        rawKindCsv === 'entity' ||
+        ['true', 'yes', '1', 'y'].includes(rawIsEntityCsv) ||
+        Boolean(entityName);
 
-      if (!firstName && !lastName) {
-        warnings.push(`Row ${rowIndex} skipped: Missing both first name and last name.`);
-        continue;
-      }
-      if (!firstName || !lastName) {
-        warnings.push(`Row ${rowIndex} skipped: Both first and last names are required.`);
-        continue;
+      if (isEntityRow) {
+        if (!entityName) {
+          entityName = fullName || firstName || lastName;
+        }
+        if (!entityName) {
+          warnings.push(`Row ${rowIndex} skipped: Missing entity / organization name.`);
+          continue;
+        }
+        firstName = entityName;
+        lastName = '';
+        middleName = '';
+      } else {
+        if ((!firstName || !lastName) && fullName) {
+          const parsedName = parseFullName(fullName);
+          if (!firstName) firstName = parsedName.first;
+          if (!lastName) lastName = parsedName.last;
+          if (!middleName) middleName = parsedName.middle;
+        }
+
+        if (!firstName && !lastName) {
+          warnings.push(`Row ${rowIndex} skipped: Missing both first name and last name.`);
+          continue;
+        }
+        if (!firstName || !lastName) {
+          warnings.push(`Row ${rowIndex} skipped: Both first and last names are required.`);
+          continue;
+        }
       }
 
       // Branch resolution
@@ -4093,6 +4221,13 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
 
       if (tinNumber) memberCustomValues.tin_number = tinNumber;
       if (notes) memberCustomValues.notes = notes;
+      memberCustomValues.member_kind = isEntityRow ? 'entity' : 'individual';
+      if (isEntityRow) {
+        memberCustomValues.entity_name = entityName;
+        if (entityType) memberCustomValues.entity_type = entityType;
+        if (contactPerson) memberCustomValues.contact_person = contactPerson;
+        if (registrationNo) memberCustomValues.registration_no = registrationNo;
+      }
 
       for (const [colKey, colVal] of Object.entries(rawRow)) {
         if (colKey === 'custom_field_values') continue;
@@ -4105,6 +4240,10 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         }
       }
 
+      const displayNameCsv = isEntityRow
+        ? entityName
+        : `${firstName}${lastName ? ` ${lastName}` : ''}`.trim();
+
       const newMember = {
         id: `mem_csv_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
         member_no: memberNo,
@@ -4112,12 +4251,18 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         branch_name: matchedBranch?.name || 'Main Branch',
         member_type_id: matchedType?.id || 'mt_regular',
         member_type_name: matchedType?.name || 'Regular Member',
+        member_kind: isEntityRow ? 'entity' : 'individual',
+        is_entity: isEntityRow,
+        entity_name: isEntityRow ? entityName : '',
+        entity_type: isEntityRow ? entityType : '',
+        contact_person: isEntityRow ? contactPerson : '',
+        registration_no: isEntityRow ? registrationNo : '',
         first_name: firstName,
         last_name: lastName,
         middle_name: middleName,
-        gender,
-        civil_status: civilStatus,
-        birthdate,
+        gender: isEntityRow ? 'Organization' : gender,
+        civil_status: isEntityRow ? '' : civilStatus,
+        birthdate: isEntityRow ? '' : birthdate,
         email,
         phone,
         address,
@@ -4159,7 +4304,7 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
         id: `sca_${newMember.id}`,
         account_number: scaNo,
         member_id: newMember.id,
-        member_name: `${newMember.first_name} ${newMember.last_name}`,
+        member_name: displayNameCsv,
         branch_id: newMember.branch_id || 'branch_tar',
         par_value: 100,
         subscribed_shares: 100,
@@ -4178,13 +4323,13 @@ router.post(['/members/import-csv', '/members/bulk-import'], (req: Request, res:
           posting_date: newMember.joined_date,
           branch_id: newMember.branch_id,
           reference_id: orReceipt,
-          description: `OR ${orReceipt}: Initial Share Capital deposit (${initShares} shares) upon CSV registration of ${newMember.first_name} ${newMember.last_name}`,
+          description: `OR ${orReceipt}: Initial Share Capital deposit (${initShares} shares) upon CSV registration of ${displayNameCsv}`,
           performed_by: performed_by || 'CSV Importer',
           cash_account_id: 'cash_01',
           amount_breakdown: { total: initShareCapital },
           subsidiary: { type: 'Member', id: newMember.id },
           member_id: newMember.id,
-          member_name: `${newMember.first_name} ${newMember.last_name}`
+          member_name: displayNameCsv
         });
 
         db.insert('share_capital_transactions', {
@@ -8689,6 +8834,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
   const end_date = (req.query.end_date || req.query.date_to) as string;
   const status = req.query.status as string;
   const loan_id = req.query.loan_id as string;
+  const gl_account_code = String(req.query.gl_account_code || '').trim();
+  const gl_account_id = String(req.query.gl_account_id || '').trim();
 
   const periods = db.getTable('accounting_periods') || [];
   const selectedPeriod = (period_id && period_id !== 'all') ? periods.find(p => p.id === period_id) : null;
@@ -8741,6 +8888,24 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
     if (a.account_code) coaMap.set(String(a.account_code), a);
   });
 
+  const resolveCoaMeta = (fallbackCode: string, fallbackName: string) => {
+    const found = coaMap.get(fallbackCode) || coaMap.get(`acc_${fallbackCode}`);
+    return {
+      gl_account_id: found?.id || `acc_${fallbackCode}`,
+      account_code: String(found?.code || found?.account_code || fallbackCode),
+      gl_account_name: found?.name || fallbackName
+    };
+  };
+
+  const formatMemDisplay = (mem: any, fallback?: string) => {
+    if (!mem) return fallback || 'Unknown Member';
+    const entityName = String(mem.entity_name || mem.custom_field_values?.entity_name || '').trim();
+    if (mem.member_kind === 'entity' || mem.is_entity || (entityName && !mem.last_name)) {
+      return entityName || mem.first_name || fallback || 'Unknown Entity';
+    }
+    return `${mem.first_name || ''}${mem.last_name ? ` ${mem.last_name}` : ''}`.trim() || fallback || 'Unknown Member';
+  };
+
   // Track source receipt / voucher references already emitted from specialized sub-ledgers to avoid duplication
   const coveredRefs = new Set<string>();
 
@@ -8765,6 +8930,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
 
   // 1. LOANS
   if (['all', 'loans', 'loan'].includes(ledger_type)) {
+    const loanGl = resolveCoaMeta('1210', 'Loans Receivable');
     loans.forEach(loan => {
       if (branch_id && branch_id !== 'all' && loan.branch_id !== branch_id) return;
       if (member_id && member_id !== 'all' && loan.member_id !== member_id) return;
@@ -8775,7 +8941,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const branch = branchMap.get(loan.branch_id);
       const prod = loanProductMap.get(loan.loan_product_id);
 
-      const memName = mem ? `${mem.first_name} ${mem.last_name}` : 'Unknown Member';
+      const memName = formatMemDisplay(mem);
       const principal = Number(loan.principal_amount || 0);
       const disbDate = (loan.disbursement_date || loan.created_at || '').slice(0, 10);
       if (loan.loan_account_no) coveredRefs.add(String(loan.loan_account_no));
@@ -8944,7 +9110,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           ledger_type: 'loan',
           subsidiary_type: 'Loan',
           subsidiary_id: loan.id,
-          account_code: '1210',
+          account_code: loanGl.account_code,
+          gl_account_id: loanGl.gl_account_id,
+          gl_account_name: loanGl.gl_account_name,
           member_id: loan.member_id,
           member_name: memName,
           member_no: mem?.member_no || 'MEM-N/A',
@@ -8976,7 +9144,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
                 ledger_type: 'loan',
                 subsidiary_type: 'Loan',
                 subsidiary_id: loan.id,
-                account_code: '1210',
+                account_code: loanGl.account_code,
+                gl_account_id: loanGl.gl_account_id,
+                gl_account_name: loanGl.gl_account_name,
                 member_id: loan.member_id,
                 member_name: memName,
                 member_no: mem?.member_no || 'MEM-N/A',
@@ -9008,7 +9178,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             ledger_type: 'loan',
             subsidiary_type: 'Loan',
             subsidiary_id: loan.id,
-            account_code: '1210',
+            account_code: loanGl.account_code,
+            gl_account_id: loanGl.gl_account_id,
+            gl_account_name: loanGl.gl_account_name,
             member_id: loan.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
@@ -9040,7 +9212,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
               ledger_type: 'loan',
               subsidiary_type: 'Loan',
               subsidiary_id: loan.id,
-              account_code: '1210',
+              account_code: loanGl.account_code,
+              gl_account_id: loanGl.gl_account_id,
+              gl_account_name: loanGl.gl_account_name,
               member_id: loan.member_id,
               member_name: memName,
               member_no: mem?.member_no || 'MEM-N/A',
@@ -9077,6 +9251,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         ledger_type: 'loan',
         subsidiary_type: 'Loan',
         subsidiary_id: loan.id,
+        account_code: loanGl.account_code,
+        gl_account_id: loanGl.gl_account_id,
+        gl_account_name: loanGl.gl_account_name,
         member_id: loan.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
@@ -9108,6 +9285,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
 
   // 2. SAVINGS
   if (['all', 'savings', 'deposit'].includes(ledger_type)) {
+    const savGl = resolveCoaMeta('2110', 'Savings Deposits Payable');
     savingsAccounts.forEach(sa => {
       if (branch_id && branch_id !== 'all' && sa.branch_id !== branch_id) return;
       if (member_id && member_id !== 'all' && sa.member_id !== member_id) return;
@@ -9116,7 +9294,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       const mem = memberMap.get(sa.member_id);
       const branch = branchMap.get(sa.branch_id || mem?.branch_id);
       const prod = savingsProductMap.get(sa.savings_product_id);
-      const memName = mem ? `${mem.first_name} ${mem.last_name}` : (sa.member_name || 'Unknown Member');
+      const memName = formatMemDisplay(mem, sa.member_name);
       if (sa.account_number) coveredRefs.add(String(sa.account_number));
 
       const txList = savingsTx
@@ -9174,7 +9352,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             ledger_type: 'savings',
             subsidiary_type: 'Savings',
             subsidiary_id: sa.id,
-            account_code: '2110',
+            account_code: savGl.account_code,
+            gl_account_id: savGl.gl_account_id,
+            gl_account_name: savGl.gl_account_name,
             member_id: sa.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
@@ -9208,6 +9388,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         ledger_type: 'savings',
         subsidiary_type: 'Savings',
         subsidiary_id: sa.id,
+        account_code: savGl.account_code,
+        gl_account_id: savGl.gl_account_id,
+        gl_account_name: savGl.gl_account_name,
         member_id: sa.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
@@ -9233,6 +9416,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
 
   // 3. SHARE CAPITAL (CBU)
   if (['all', 'share_capital', 'cbu'].includes(ledger_type)) {
+    const cbuGl = resolveCoaMeta('3110', 'Paid-Up Share Capital');
     shareAccounts.forEach(sca => {
       const mem = memberMap.get(sca.member_id);
       const effectiveBranch = sca.branch_id || mem?.branch_id || 'branch_tar';
@@ -9241,7 +9425,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
       if (status && status !== 'all' && sca.status !== status) return;
 
       const branch = branchMap.get(effectiveBranch);
-      const memName = mem ? `${mem.first_name} ${mem.last_name}` : (sca.member_name || 'Unknown Member');
+      const memName = formatMemDisplay(mem, sca.member_name);
       if (sca.account_number) coveredRefs.add(String(sca.account_number));
 
       const txList = cbuTx
@@ -9288,7 +9472,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             ledger_type: 'share_capital',
             subsidiary_type: 'Share Capital',
             subsidiary_id: sca.id,
-            account_code: '3110',
+            account_code: cbuGl.account_code,
+            gl_account_id: cbuGl.gl_account_id,
+            gl_account_name: cbuGl.gl_account_name,
             member_id: sca.member_id,
             member_name: memName,
             member_no: mem?.member_no || 'MEM-N/A',
@@ -9324,6 +9510,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         ledger_type: 'share_capital',
         subsidiary_type: 'Share Capital',
         subsidiary_id: sca.id,
+        account_code: cbuGl.account_code,
+        gl_account_id: cbuGl.gl_account_id,
+        gl_account_name: cbuGl.gl_account_name,
         member_id: sca.member_id,
         member_no: mem?.member_no || 'MEM-N/A',
         member_name: memName,
@@ -9432,7 +9621,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         const loanRef = subTypeLower === 'loan' ? loanByIdOrNo.get(subIdRaw) : undefined;
 
         const entityLabel = resolvedMember
-          ? `${resolvedMember.first_name} ${resolvedMember.last_name}`
+          ? formatMemDisplay(resolvedMember)
           : cashAcc
           ? cashAcc.name
           : loanRef
@@ -9460,6 +9649,7 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
             })
             .join(' / ') || '-';
 
+        const glAccountIdResolved = acc?.id || String(line.account_id || `acc_${accCode}`);
         const bucketKey = `${subTypeNorm}:${subIdRaw || accCode}:${accCode}`;
         if (!subGroupMap.has(bucketKey)) {
           subGroupMap.set(bucketKey, {
@@ -9470,6 +9660,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
               subsidiary_type: subTypeNorm,
               subsidiary_id: subIdRaw || accCode,
               account_code: accCode,
+              gl_account_id: glAccountIdResolved,
+              gl_account_name: accName,
               member_id: resolvedMember?.id || subIdRaw || '',
               member_no: entityCode,
               member_name: entityLabel,
@@ -9494,6 +9686,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
           subsidiary_type: subTypeNorm,
           subsidiary_id: subIdRaw || accCode,
           account_code: accCode,
+          gl_account_id: glAccountIdResolved,
+          gl_account_name: accName,
           member_id: resolvedMember?.id || subIdRaw || '',
           member_name: entityLabel,
           member_no: entityCode,
@@ -9538,10 +9732,52 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
     });
   }
 
-  allEntries.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  // Optional GL Account filter (by gl_account_code or gl_account_id)
+  const hasGlFilter =
+    (gl_account_code && gl_account_code.toLowerCase() !== 'all') ||
+    (gl_account_id && gl_account_id.toLowerCase() !== 'all');
 
-  kpis.accounts_count = accounts.length;
-  kpis.entries_count = allEntries.length;
+  let finalAccounts = accounts;
+  let finalEntries = allEntries;
+
+  if (hasGlFilter) {
+    const resolvedGlObj =
+      coaMap.get(gl_account_id) ||
+      coaMap.get(gl_account_code) ||
+      coaMap.get(gl_account_id.replace(/^acc_/, ''));
+    const filterCode =
+      (gl_account_code && gl_account_code.toLowerCase() !== 'all' ? gl_account_code : '') ||
+      String(resolvedGlObj?.code || resolvedGlObj?.account_code || gl_account_id.replace(/^acc_/, ''));
+    const filterId =
+      resolvedGlObj?.id ||
+      (gl_account_id && gl_account_id.toLowerCase() !== 'all' ? gl_account_id : (filterCode ? `acc_${filterCode}` : ''));
+
+    const matchesGlEntry = (e: any) =>
+      (filterCode && (String(e.account_code || '') === filterCode || String(e.destination_gl_code || '') === filterCode)) ||
+      (filterId && String(e.gl_account_id || '') === filterId);
+
+    finalAccounts = accounts
+      .map(acc => {
+        const filteredAccEntries = (acc.entries || []).filter(matchesGlEntry);
+        const accMatchesDirect =
+          (filterCode && String(acc.account_code || '') === filterCode) ||
+          (filterId && String(acc.gl_account_id || '') === filterId);
+        if (!accMatchesDirect && filteredAccEntries.length === 0) return null;
+        return {
+          ...acc,
+          entries: filteredAccEntries,
+          entries_count: filteredAccEntries.length
+        };
+      })
+      .filter(Boolean);
+
+    finalEntries = allEntries.filter(matchesGlEntry);
+  }
+
+  finalEntries.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+  kpis.accounts_count = finalAccounts.length;
+  kpis.entries_count = finalEntries.length;
 
   res.json({
     success: true,
@@ -9553,7 +9789,9 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         member_id,
         start_date: effectiveStart,
         end_date: effectiveEnd,
-        status
+        status,
+        gl_account_code: gl_account_code || 'all',
+        gl_account_id: gl_account_id || 'all'
       },
       summary: {
         total_loans_disbursed: Number(kpis.total_loans_disbursed.toFixed(2)),
@@ -9570,8 +9808,8 @@ router.get(['/reports/subsidiary-ledger', '/api/reports/subsidiary-ledger'], (re
         accounts_count: kpis.accounts_count,
         entries_count: kpis.entries_count
       },
-      accounts,
-      all_entries: allEntries
+      accounts: finalAccounts,
+      all_entries: finalEntries
     }
   });
 });

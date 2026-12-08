@@ -40,6 +40,7 @@ import { Member, Branch, MemberType, CustomField, User as AppUser, ShareCapitalA
 import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
 import { CustomFileUploadField, CustomFileValue } from '../common/CustomFileUploadField';
 import { IndividualShareDepositLedgerModal } from './IndividualShareDepositLedgerModal';
+import { formatMemberFullName } from './MemberExportModal';
 
 interface MemberProfileViewProps {
   initialMemberId?: string;
@@ -98,8 +99,13 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
     fileData: null as CustomFileValue | null
   });
 
-  // Personal edit form
+  // Personal / Entity edit form
   const [personalForm, setPersonalForm] = useState({
+    member_kind: 'individual' as 'individual' | 'entity',
+    entity_name: '',
+    entity_type: '',
+    contact_person: '',
+    registration_no: '',
     first_name: '',
     middle_name: '',
     last_name: '',
@@ -162,22 +168,33 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
         const p = res.data;
         setProfileData(p);
         const m = p.member || {};
+        const cfv = m.custom_field_values || {};
+        const isEntityMember =
+          m.member_kind === 'entity' ||
+          cfv.member_kind === 'entity' ||
+          m.is_entity === true ||
+          (Boolean(m.entity_name || cfv.entity_name) && !m.last_name);
         setPersonalForm({
+          member_kind: isEntityMember ? 'entity' : 'individual',
+          entity_name: m.entity_name || cfv.entity_name || (isEntityMember ? m.first_name || '' : ''),
+          entity_type: m.entity_type || cfv.entity_type || '',
+          contact_person: m.contact_person || cfv.contact_person || '',
+          registration_no: m.registration_no || cfv.registration_no || '',
           first_name: m.first_name || '',
           middle_name: m.middle_name || '',
           last_name: m.last_name || '',
-          gender: m.gender || 'Female',
+          gender: m.gender || (isEntityMember ? 'Organization' : 'Female'),
           birthdate: m.birthdate || '1990-01-01',
           branch_id: m.branch_id || branches[0]?.id || '',
           member_type_id: m.member_type_id || memberTypes[0]?.id || '',
           email: m.email || '',
           phone: m.phone || '',
           address: m.address || '',
-          tin_number: m.tin_number || m.tin || m.custom_field_values?.tin_number || '',
-          notes: m.notes || m.custom_field_values?.notes || '',
+          tin_number: m.tin_number || m.tin || cfv.tin_number || '',
+          notes: m.notes || cfv.notes || '',
           status: m.status || 'Active'
         });
-        setCustomInputs(m.custom_field_values || {});
+        setCustomInputs(cfv);
       }
     } catch (err: any) {
       console.error('Failed to load member profile:', err);
@@ -197,13 +214,18 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
   const memberSelectOptions: SearchableOption[] = useMemo(() => {
     return members.map(m => {
       const br = branches.find(b => b.id === m.branch_id);
-      const name = `${m.first_name} ${m.middle_name ? m.middle_name + ' ' : ''}${m.last_name}`;
+      const cfv = m.custom_field_values || {};
+      const isEnt = m.member_kind === 'entity' || cfv.member_kind === 'entity' || m.is_entity === true || (Boolean(m.entity_name || cfv.entity_name) && !m.last_name);
+      const name = formatMemberFullName(m) || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+      const entType = m.entity_type || cfv.entity_type || '';
+      const contactPerson = m.contact_person || cfv.contact_person || '';
+      const regNo = m.registration_no || cfv.registration_no || '';
       return {
         value: m.id,
         label: `${m.member_no} - ${name}`,
         code: m.member_no,
-        type: br ? br.name : 'Branch',
-        searchTerms: `${m.member_no} ${name} ${m.email || ''} ${m.phone || ''} ${m.tin_number || ''} ${br?.name || ''}`
+        type: isEnt ? (entType || 'Entity') : (br ? br.name : 'Branch'),
+        searchTerms: `${m.member_no} ${name} ${entType} ${contactPerson} ${regNo} ${m.email || ''} ${m.phone || ''} ${m.tin_number || ''} ${br?.name || ''}`
       };
     });
   }, [members, branches]);
@@ -237,24 +259,48 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
     }
   };
 
-  // Handle saving personal info
+  // Handle saving personal / entity info
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMemberId) return;
+    const isEntity = personalForm.member_kind === 'entity';
+    const cleanEntityName = personalForm.entity_name.trim() || personalForm.first_name.trim();
+    if (isEntity && !cleanEntityName) {
+      showNotice('error', 'Entity / Organization Name is required');
+      return;
+    }
     setIsSavingPersonal(true);
     try {
-      const mergedCustom = {
+      const mergedCustom: Record<string, any> = {
         ...customInputs,
+        member_kind: isEntity ? 'entity' : 'individual',
         tin_number: personalForm.tin_number.trim(),
         notes: personalForm.notes.trim()
       };
+      if (isEntity) {
+        mergedCustom.entity_name = cleanEntityName;
+        mergedCustom.entity_type = personalForm.entity_type.trim();
+        mergedCustom.contact_person = personalForm.contact_person.trim();
+        mergedCustom.registration_no = personalForm.registration_no.trim();
+      } else {
+        delete mergedCustom.entity_name;
+        delete mergedCustom.entity_type;
+        delete mergedCustom.contact_person;
+        delete mergedCustom.registration_no;
+      }
 
       await api.updateMember(selectedMemberId, {
-        first_name: personalForm.first_name.trim(),
-        middle_name: personalForm.middle_name.trim(),
-        last_name: personalForm.last_name.trim(),
-        gender: personalForm.gender,
-        birthdate: personalForm.birthdate,
+        member_kind: isEntity ? 'entity' : 'individual',
+        is_entity: isEntity,
+        entity_name: isEntity ? cleanEntityName : '',
+        entity_type: isEntity ? personalForm.entity_type.trim() : '',
+        contact_person: isEntity ? personalForm.contact_person.trim() : '',
+        registration_no: isEntity ? personalForm.registration_no.trim() : '',
+        first_name: isEntity ? cleanEntityName : personalForm.first_name.trim(),
+        middle_name: isEntity ? '' : personalForm.middle_name.trim(),
+        last_name: isEntity ? '' : personalForm.last_name.trim(),
+        gender: isEntity ? 'Organization' : personalForm.gender,
+        birthdate: isEntity ? (personalForm.birthdate || '1900-01-01') : personalForm.birthdate,
         branch_id: personalForm.branch_id,
         member_type_id: personalForm.member_type_id,
         email: personalForm.email.trim(),
@@ -266,15 +312,15 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
         status: personalForm.status,
         custom_field_values: mergedCustom,
         performed_by: currentUser.name,
-        reason: 'Updated member profile via Admin Member Profile page'
+        reason: isEntity ? 'Updated entity profile via Admin Member Profile page' : 'Updated member profile via Admin Member Profile page'
       });
 
-      showNotice('success', 'Member personal information updated successfully');
+      showNotice('success', isEntity ? 'Entity profile updated successfully' : 'Member personal information updated successfully');
       setIsEditingPersonal(false);
       await loadProfile(selectedMemberId);
       await loadMembers();
     } catch (err: any) {
-      showNotice('error', err.message || 'Failed to update personal information');
+      showNotice('error', err.message || 'Failed to update member information');
     } finally {
       setIsSavingPersonal(false);
     }
@@ -300,6 +346,20 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
   };
 
   const member = profileData?.member;
+  const memberCustomValues = member?.custom_field_values || {};
+  const isEntity = Boolean(
+    member &&
+      (member.member_kind === 'entity' ||
+        memberCustomValues.member_kind === 'entity' ||
+        member.is_entity === true ||
+        (Boolean(member.entity_name || memberCustomValues.entity_name) && !member.last_name))
+  );
+  const memberDisplayName = member
+    ? formatMemberFullName(member) || `${member.first_name || ''} ${member.last_name || ''}`.trim()
+    : '';
+  const entityTypeLabel = member?.entity_type || memberCustomValues.entity_type || '';
+  const entityContactPerson = member?.contact_person || memberCustomValues.contact_person || '';
+  const entityRegistrationNo = member?.registration_no || memberCustomValues.registration_no || '';
   const docs = profileData?.documents || {};
   const stats = profileData?.stats || { total_savings: 0, total_share_capital: 0, total_loan_balance: 0, active_loans_count: 0 };
   const cbuAccount = profileData?.share_capital;
@@ -456,9 +516,11 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                     {member.photo_url || docs.member_photo?.value?.dataUrl || (typeof docs.member_photo?.value === 'string' && docs.member_photo?.value) ? (
                       <img
                         src={member.photo_url || docs.member_photo?.value?.dataUrl || docs.member_photo?.value}
-                        alt={`${member.first_name} ${member.last_name}`}
+                        alt={memberDisplayName}
                         className="w-full h-full object-cover"
                       />
+                    ) : isEntity ? (
+                      <Building2 className="w-10 h-10 text-emerald-400" />
                     ) : (
                       <User className="w-10 h-10 text-slate-500" />
                     )}
@@ -467,7 +529,7 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                     onClick={() => {
                       const img = member.photo_url || docs.member_photo?.value?.dataUrl || docs.member_photo?.value;
                       if (img) {
-                        setPreviewDoc({ title: `Member Photo - ${member.first_name} ${member.last_name}`, dataUrl: img, type: 'image/jpeg' });
+                        setPreviewDoc({ title: `Member Photo - ${memberDisplayName}`, dataUrl: img, type: 'image/jpeg' });
                       } else {
                         setActiveTab('documents');
                       }
@@ -485,6 +547,12 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                     <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                       {member.member_no}
                     </span>
+                    {isEntity && (
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium flex items-center space-x-1">
+                        <Building2 className="w-3 h-3" />
+                        <span>Entity{entityTypeLabel ? ` · ${entityTypeLabel}` : ''}</span>
+                      </span>
+                    )}
                     <span className="text-xs px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 font-medium">
                       {member.member_type_name || 'Regular Member'}
                     </span>
@@ -500,7 +568,7 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                   </div>
 
                   <h2 className="text-xl sm:text-2xl font-bold text-white">
-                    {member.first_name} {member.middle_name ? `${member.middle_name} ` : ''}{member.last_name}
+                    {memberDisplayName}
                   </h2>
 
                   <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-slate-400">
@@ -512,6 +580,12 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                       <Calendar className="w-3.5 h-3.5 text-slate-500" />
                       <span>Enrolled: {member.joined_date || 'N/A'}</span>
                     </span>
+                    {isEntity && entityContactPerson && (
+                      <span className="flex items-center space-x-1 text-slate-300">
+                        <User className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Rep: {entityContactPerson}</span>
+                      </span>
+                    )}
                     {member.tin_number && (
                       <span className="flex items-center space-x-1 text-amber-300 font-mono font-medium">
                         <Tag className="w-3.5 h-3.5 text-amber-400" />
@@ -529,7 +603,7 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                   className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-semibold flex items-center space-x-1.5 transition cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Edit Personal Info</span>
+                  <span>{isEntity ? 'Edit Entity Info' : 'Edit Personal Info'}</span>
                 </button>
                 {cbuAccount && (
                   <button
@@ -664,8 +738,8 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                   : 'border-transparent text-slate-400 hover:text-white hover:border-slate-700'
               }`}
             >
-              <User className="w-4 h-4" />
-              <span>Personal & Contact Info</span>
+              {isEntity ? <Building2 className="w-4 h-4" /> : <User className="w-4 h-4" />}
+              <span>{isEntity ? 'Entity & Contact Info' : 'Personal & Contact Info'}</span>
             </button>
 
             <button
@@ -921,17 +995,23 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
             </div>
           )}
 
-          {/* TAB 2: PERSONAL & CONTACT INFORMATION */}
+          {/* TAB 2: PERSONAL / ENTITY & CONTACT INFORMATION */}
           {activeTab === 'personal' && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-6">
               <div className="flex items-center justify-between border-b border-slate-800 pb-4">
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                    <User className="w-4 h-4 text-emerald-400" />
-                    <span>Personal Details, Contact, & Tax Identification (TIN)</span>
+                    {isEntity ? <Building2 className="w-4 h-4 text-emerald-400" /> : <User className="w-4 h-4 text-emerald-400" />}
+                    <span>
+                      {isEntity
+                        ? 'Entity Details, Contact Representative, & Tax Identification (TIN)'
+                        : 'Personal Details, Contact, & Tax Identification (TIN)'}
+                    </span>
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Official cooperative registry data, BIR tax exemption compliance, and residential address.
+                    {isEntity
+                      ? 'Official organization / agency registry data, BIR tax exemption compliance, and office address.'
+                      : 'Official cooperative registry data, BIR tax exemption compliance, and residential address.'}
                   </p>
                 </div>
                 {!isEditingPersonal && (
@@ -947,78 +1027,175 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
 
               {isEditingPersonal ? (
                 <form onSubmit={handleSavePersonal} className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="text-xs font-medium text-slate-300">First Name *</label>
-                      <input
-                        type="text"
-                        required
-                        value={personalForm.first_name}
-                        onChange={e => setPersonalForm({ ...personalForm, first_name: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-medium text-slate-300">Middle Name</label>
-                      <input
-                        type="text"
-                        value={personalForm.middle_name}
-                        onChange={e => setPersonalForm({ ...personalForm, middle_name: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-medium text-slate-300">Last Name *</label>
-                      <input
-                        type="text"
-                        required
-                        value={personalForm.last_name}
-                        onChange={e => setPersonalForm({ ...personalForm, last_name: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
+                  {/* Member Category Toggle */}
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setPersonalForm({ ...personalForm, member_kind: 'individual' })}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center space-x-1.5 transition cursor-pointer ${
+                        personalForm.member_kind !== 'entity'
+                          ? 'bg-emerald-600 text-white shadow'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>Individual Person</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPersonalForm({ ...personalForm, member_kind: 'entity' })}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center space-x-1.5 transition cursor-pointer ${
+                        personalForm.member_kind === 'entity'
+                          ? 'bg-emerald-600 text-white shadow'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>Non-Person Entity (Agency / Org)</span>
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="text-xs font-medium text-slate-300">Gender</label>
-                      <select
-                        value={personalForm.gender}
-                        onChange={e => setPersonalForm({ ...personalForm, gender: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white cursor-pointer"
-                      >
-                        <option value="Female">Female</option>
-                        <option value="Male">Male</option>
-                        <option value="Other">Other</option>
-                      </select>
-                    </div>
+                  {personalForm.member_kind === 'entity' ? (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Entity / Organization Name *</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. National Food Authority, DSWD"
+                            value={personalForm.entity_name}
+                            onChange={e => setPersonalForm({ ...personalForm, entity_name: e.target.value, first_name: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
 
-                    <div>
-                      <label className="text-xs font-medium text-slate-300">Birthdate</label>
-                      <input
-                        type="date"
-                        value={personalForm.birthdate}
-                        onChange={e => setPersonalForm({ ...personalForm, birthdate: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Entity / Agency Type</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Government Agency, NGO, Cooperative, LGU"
+                            value={personalForm.entity_type}
+                            onChange={e => setPersonalForm({ ...personalForm, entity_type: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                      </div>
 
-                    <div>
-                      <label className="text-xs font-bold text-amber-300 flex items-center space-x-1">
-                        <Tag className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Tax Identification Number (TIN)</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="000-000-000-000"
-                        value={personalForm.tin_number}
-                        onChange={e => setPersonalForm({ ...personalForm, tin_number: e.target.value })}
-                        className="w-full mt-1 bg-slate-950 border border-amber-500/50 rounded-lg px-3 py-2 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-400"
-                      />
-                    </div>
-                  </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Authorized Representative</label>
+                          <input
+                            type="text"
+                            placeholder="Contact person / signatory"
+                            value={personalForm.contact_person}
+                            onChange={e => setPersonalForm({ ...personalForm, contact_person: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">SEC / CDA / Agency Reg. No.</label>
+                          <input
+                            type="text"
+                            placeholder="Registration / Charter No."
+                            value={personalForm.registration_no}
+                            onChange={e => setPersonalForm({ ...personalForm, registration_no: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-amber-300 flex items-center space-x-1">
+                            <Tag className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Tax Identification Number (TIN)</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="000-000-000-000"
+                            value={personalForm.tin_number}
+                            onChange={e => setPersonalForm({ ...personalForm, tin_number: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-amber-500/50 rounded-lg px-3 py-2 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">First Name *</label>
+                          <input
+                            type="text"
+                            required
+                            value={personalForm.first_name}
+                            onChange={e => setPersonalForm({ ...personalForm, first_name: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Middle Name</label>
+                          <input
+                            type="text"
+                            value={personalForm.middle_name}
+                            onChange={e => setPersonalForm({ ...personalForm, middle_name: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Last Name *</label>
+                          <input
+                            type="text"
+                            required
+                            value={personalForm.last_name}
+                            onChange={e => setPersonalForm({ ...personalForm, last_name: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Gender</label>
+                          <select
+                            value={personalForm.gender}
+                            onChange={e => setPersonalForm({ ...personalForm, gender: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white cursor-pointer"
+                          >
+                            <option value="Female">Female</option>
+                            <option value="Male">Male</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-medium text-slate-300">Birthdate</label>
+                          <input
+                            type="date"
+                            value={personalForm.birthdate}
+                            onChange={e => setPersonalForm({ ...personalForm, birthdate: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-amber-300 flex items-center space-x-1">
+                            <Tag className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Tax Identification Number (TIN)</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="000-000-000-000"
+                            value={personalForm.tin_number}
+                            onChange={e => setPersonalForm({ ...personalForm, tin_number: e.target.value })}
+                            className="w-full mt-1 bg-slate-950 border border-amber-500/50 rounded-lg px-3 py-2 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -1043,7 +1220,7 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-medium text-slate-300">Residence Address</label>
+                    <label className="text-xs font-medium text-slate-300">{personalForm.member_kind === 'entity' ? 'Office / Agency Address' : 'Residence Address'}</label>
                     <input
                       type="text"
                       value={personalForm.address}
@@ -1129,27 +1306,49 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                 </form>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 text-xs">
-                  <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Personal Identity
-                    </span>
-                    <div>
-                      <span className="text-slate-500 block">Full Name:</span>
-                      <span className="font-semibold text-white text-sm">
-                        {member.first_name} {member.middle_name} {member.last_name}
+                  {isEntity ? (
+                    <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
+                      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Organization / Entity Identity
                       </span>
+                      <div>
+                        <span className="text-slate-500 block">Entity Name:</span>
+                        <span className="font-semibold text-white text-sm">{memberDisplayName}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Entity Type / Category:</span>
+                        <span className="text-slate-200">{entityTypeLabel || 'Organization / Agency'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Authorized Representative &amp; Reg. No.:</span>
+                        <span className="text-slate-200">
+                          {entityContactPerson || 'Not set'} {entityRegistrationNo ? `· Reg: ${entityRegistrationNo}` : ''}
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-slate-500 block">Gender & Birthdate:</span>
-                      <span className="text-slate-200">
-                        {member.gender || 'Not set'} • {member.birthdate || 'Not set'}
+                  ) : (
+                    <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
+                      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Personal Identity
                       </span>
+                      <div>
+                        <span className="text-slate-500 block">Full Name:</span>
+                        <span className="font-semibold text-white text-sm">
+                          {member.first_name} {member.middle_name} {member.last_name}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Gender & Birthdate:</span>
+                        <span className="text-slate-200">
+                          {member.gender || 'Not set'} • {member.birthdate || 'Not set'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Civil Status:</span>
+                        <span className="text-slate-200">{member.civil_status || 'Single'}</span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-slate-500 block">Civil Status:</span>
-                      <span className="text-slate-200">{member.civil_status || 'Single'}</span>
-                    </div>
-                  </div>
+                  )}
 
                   <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
                     <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
@@ -1164,7 +1363,7 @@ export const MemberProfileView: React.FC<MemberProfileViewProps> = ({
                       <span className="text-slate-200 font-mono">{member.phone || 'None'}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Residence:</span>
+                      <span className="text-slate-500 block">{isEntity ? 'Office Address:' : 'Residence:'}</span>
                       <span className="text-slate-200">{member.address || 'None provided'}</span>
                     </div>
                   </div>

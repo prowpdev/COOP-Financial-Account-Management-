@@ -111,6 +111,27 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
       onSelectBranch(newBranchId);
     }
   };
+  const [memberCategoryFilter, setMemberCategoryFilter] = useState<'all' | 'individual' | 'entity'>('all');
+
+  const isEntityMember = (m?: Partial<Member> | null) =>
+    Boolean(
+      m &&
+        (m.member_kind === 'entity' ||
+          m.is_entity === true ||
+          m.custom_field_values?.member_kind === 'entity' ||
+          Boolean((m.entity_name || m.custom_field_values?.entity_name || '').trim() && !(m.last_name || '').trim()))
+    );
+
+  const ENTITY_CLASSIFICATIONS = [
+    'Government Agency',
+    'National / Local Gov\'t Unit (LGU)',
+    'Private Corporation',
+    'Partner Cooperative',
+    'NGO / Foundation',
+    'Association / Farmers Group',
+    'Other Non-Person Entity'
+  ];
+
   const [selectedMember, setSelectedMember] = useState<any>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const handleDeleteMember = async (member:any) => {
@@ -122,9 +143,8 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
 
     try {
       const res = await api.deleteMember(selectedMember.id);
-      console.log(selectedMember)
       if (res.success) {
-        setNotice(`${selectedMember.first_name} ${selectedMember.last_name} deleted successfully.`);
+        setNotice(`${formatMemberFullName(selectedMember)} deleted successfully.`);
         loadMembers();
       } else {
         setNotice(res.message || 'Failed to delete member.');
@@ -142,19 +162,35 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     const baseCols: ExcelColumn<Member>[] = [
       {
         key: 'first_name',
-        header: 'Full Name',
-        width: '240px',
+        header: 'Full Name / Entity',
+        width: '260px',
         type: 'text',
         sortable: true,
         accessor: (row: Member) => formatMemberFullName(row),
-        render: (_, row) => (
-          <span 
-            className="font-semibold text-white w-[400px] truncate cursor-pointer hover:text-emerald-400 transition" 
-            onClick={() => onNavigateToProfile ? onNavigateToProfile(row.id) : handleOpenEdit(row)}
-          >
-            {formatMemberFullName(row)}
-          </span>
-        )
+        render: (_, row) => {
+          const isEnt = isEntityMember(row);
+          const entType = row.entity_type || row.custom_field_values?.entity_type;
+          const contactRep = row.contact_person || row.custom_field_values?.contact_person;
+          return (
+            <div
+              className="w-[400px] truncate cursor-pointer group"
+              onClick={() => (onNavigateToProfile ? onNavigateToProfile(row.id) : handleOpenEdit(row))}
+            >
+              <div className="flex items-center space-x-1.5">
+                {isEnt && <Building2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                <span className="font-semibold text-white group-hover:text-emerald-400 transition truncate">
+                  {formatMemberFullName(row)}
+                </span>
+              </div>
+              {isEnt && (
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  Entity · {entType || 'Organization'}
+                  {contactRep ? ` · Rep: ${contactRep}` : ''}
+                </div>
+              )}
+            </div>
+          );
+        }
       },
       {
         key: 'tin_number',
@@ -252,6 +288,11 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const [form, setForm] = useState({
     branch_id: currentUser.branch_id || branches[0]?.id || 'branch_tar',
     member_type_id: memberTypes[0]?.id || 'mt_regular',
+    member_kind: 'individual' as 'individual' | 'entity',
+    entity_name: '',
+    entity_type: 'Government Agency',
+    contact_person: '',
+    registration_no: '',
     first_name: '',
     last_name: '',
     middle_name: '',
@@ -269,6 +310,11 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     id: '',
     branch_id: '',
     member_type_id: '',
+    member_kind: 'individual' as 'individual' | 'entity',
+    entity_name: '',
+    entity_type: 'Government Agency',
+    contact_person: '',
+    registration_no: '',
     first_name: '',
     last_name: '',
     middle_name: '',
@@ -286,15 +332,25 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     setEditingMember(m);
     const tin = m.tin_number || m.tin || m.custom_field_values?.tin_number || '';
     const notes = m.notes || m.custom_field_values?.notes || '';
+    const isEnt = isEntityMember(m);
+    const entName = m.entity_name || m.custom_field_values?.entity_name || (isEnt ? m.first_name : '');
+    const entType = m.entity_type || m.custom_field_values?.entity_type || 'Government Agency';
+    const contactRep = m.contact_person || m.custom_field_values?.contact_person || '';
+    const regNo = m.registration_no || m.custom_field_values?.registration_no || '';
     setEditForm({
       id: m.id,
       branch_id: m.branch_id || branches[0]?.id || 'branch_tar',
       member_type_id: m.member_type_id || memberTypes[0]?.id || 'mt_regular',
+      member_kind: isEnt ? 'entity' : 'individual',
+      entity_name: entName || '',
+      entity_type: entType,
+      contact_person: contactRep,
+      registration_no: regNo,
       first_name: m.first_name || '',
       last_name: m.last_name || '',
       middle_name: m.middle_name || '',
-      gender: m.gender || 'Female',
-      birthdate: m.birthdate || '1990-01-01',
+      gender: m.gender || (isEnt ? 'Organization' : 'Female'),
+      birthdate: m.birthdate || (isEnt ? '' : '1990-01-01'),
       email: m.email || '',
       phone: m.phone || '',
       address: m.address || '',
@@ -358,25 +414,58 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.createMember({
+      const isEnt = form.member_kind === 'entity';
+      const entityNameTrimmed = (form.entity_name || form.first_name).trim();
+      const payload = {
         ...form,
+        member_kind: form.member_kind,
+        is_entity: isEnt,
+        entity_name: isEnt ? entityNameTrimmed : '',
+        entity_type: isEnt ? form.entity_type : '',
+        contact_person: isEnt ? form.contact_person.trim() : '',
+        registration_no: isEnt ? form.registration_no.trim() : '',
+        first_name: isEnt ? entityNameTrimmed : form.first_name.trim(),
+        last_name: isEnt ? '' : form.last_name.trim(),
+        middle_name: isEnt ? '' : form.middle_name.trim(),
+        gender: isEnt ? 'Organization' : form.gender,
+        birthdate: isEnt ? '' : form.birthdate,
         tin_number: form.tin_number,
         tin: form.tin_number,
         notes: form.notes,
         custom_field_values: {
           ...form.custom_field_values,
           tin_number: form.tin_number,
-          notes: form.notes
+          notes: form.notes,
+          ...(isEnt
+            ? {
+                member_kind: 'entity',
+                is_entity: true,
+                entity_name: entityNameTrimmed,
+                entity_type: form.entity_type,
+                contact_person: form.contact_person.trim(),
+                registration_no: form.registration_no.trim()
+              }
+            : { member_kind: 'individual', is_entity: false })
         },
         performed_by: currentUser.name,
-        branch_id:currentUser.branch_id
-      });
+        branch_id: currentUser.branch_id || form.branch_id
+      };
+      await api.createMember(payload);
       setIsRegistering(false);
-      setNotice(`Member "${form.first_name} ${form.last_name}" registered successfully with automated SA and CBU accounts.`);
+      setNotice(
+        isEnt
+          ? `Entity "${entityNameTrimmed}" registered successfully with automated SA and CBU accounts.`
+          : `Member "${form.first_name} ${form.last_name}" registered successfully with automated SA and CBU accounts.`
+      );
       setTimeout(() => setNotice(null), 4000);
       loadMembers();
     } catch (err: any) {
-      alert(err.message);
+      setNoticeType('error');
+      setNotice(err.message || 'Failed to register');
+      setTimeout(() => {
+        setNotice(null);
+        setNoticeType('success');
+      }, 5000);
     }
   };
 
@@ -384,36 +473,100 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
     e.preventDefault();
     if (!editForm.id) return;
     try {
+      const isEnt = editForm.member_kind === 'entity';
+      const entityNameTrimmed = (editForm.entity_name || editForm.first_name).trim();
       await api.updateMember(editForm.id, {
         ...editForm,
+        member_kind: editForm.member_kind,
+        is_entity: isEnt,
+        entity_name: isEnt ? entityNameTrimmed : '',
+        entity_type: isEnt ? editForm.entity_type : '',
+        contact_person: isEnt ? editForm.contact_person.trim() : '',
+        registration_no: isEnt ? editForm.registration_no.trim() : '',
+        first_name: isEnt ? entityNameTrimmed : editForm.first_name.trim(),
+        last_name: isEnt ? '' : editForm.last_name.trim(),
+        middle_name: isEnt ? '' : editForm.middle_name.trim(),
+        gender: isEnt ? 'Organization' : editForm.gender,
+        birthdate: isEnt ? '' : editForm.birthdate,
         tin_number: editForm.tin_number,
         tin: editForm.tin_number,
         notes: editForm.notes,
         custom_field_values: {
           ...editForm.custom_field_values,
           tin_number: editForm.tin_number,
-          notes: editForm.notes
+          notes: editForm.notes,
+          ...(isEnt
+            ? {
+                member_kind: 'entity',
+                is_entity: true,
+                entity_name: entityNameTrimmed,
+                entity_type: editForm.entity_type,
+                contact_person: editForm.contact_person.trim(),
+                registration_no: editForm.registration_no.trim()
+              }
+            : { member_kind: 'individual', is_entity: false, entity_name: '' })
         },
         performed_by: currentUser.name
       });
       setIsEditing(false);
-      setNotice(`Member "${editForm.first_name} ${editForm.last_name}" profile, notes, and TIN record updated successfully.`);
+      setNotice(
+        isEnt
+          ? `Entity "${entityNameTrimmed}" profile, notes, and TIN record updated successfully.`
+          : `Member "${editForm.first_name} ${editForm.last_name}" profile, notes, and TIN record updated successfully.`
+      );
       setTimeout(() => setNotice(null), 4000);
       loadMembers();
     } catch (err: any) {
-      alert(err.message || 'Failed to update member');
+      setNoticeType('error');
+      setNotice(err.message || 'Failed to update member');
+      setTimeout(() => {
+        setNotice(null);
+        setNoticeType('success');
+      }, 5000);
     }
   };
 
   const safeMembers = Array.isArray(members) ? members : [];
 
-  const filtered = safeMembers.filter(m => {
+  const branchFilteredMembers = safeMembers.filter(m => {
     if (!m || typeof m !== 'object') return false;
-    const name = `${m.first_name || ''} ${m.last_name || ''} ${m.member_no || ''}`.toLowerCase();
-    const matchesSearch = name.includes((searchTerm || '').toLowerCase());
-    const matchesBranch = selectedBranch === 'all' || m.branch_id === selectedBranch;
-    return matchesSearch && matchesBranch;
+    return selectedBranch === 'all' || m.branch_id === selectedBranch;
   });
+
+  const entityCount = branchFilteredMembers.filter(m => isEntityMember(m)).length;
+  const individualCount = branchFilteredMembers.length - entityCount;
+
+  const filtered = branchFilteredMembers.filter(m => {
+    const isEnt = isEntityMember(m);
+    if (memberCategoryFilter === 'entity' && !isEnt) return false;
+    if (memberCategoryFilter === 'individual' && isEnt) return false;
+    const searchable = `${m.first_name || ''} ${m.last_name || ''} ${m.entity_name || ''} ${m.entity_type || ''} ${m.contact_person || ''} ${m.registration_no || ''} ${m.member_no || ''} ${m.tin_number || m.tin || ''}`.toLowerCase();
+    return searchable.includes((searchTerm || '').toLowerCase());
+  });
+
+  const openRegistrationModal = (kind: 'individual' | 'entity') => {
+    setForm({
+      branch_id: selectedBranch !== 'all' ? selectedBranch : (currentUser.branch_id || branches[0]?.id || 'branch_tar'),
+      member_type_id: memberTypes[0]?.id || 'mt_regular',
+      member_kind: kind,
+      entity_name: '',
+      entity_type: 'Government Agency',
+      contact_person: '',
+      registration_no: '',
+      first_name: '',
+      last_name: '',
+      middle_name: '',
+      gender: kind === 'entity' ? 'Organization' : 'Female',
+      birthdate: kind === 'entity' ? '' : '1992-05-15',
+      email: '',
+      phone: '',
+      address: '',
+      tin_number: '',
+      notes: '',
+      custom_field_values: {}
+    });
+    setIsRegistering(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -457,25 +610,18 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           </button>
 
           <button
+            id="btn-register-entity"
+            onClick={() => openRegistrationModal('entity')}
+            className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 px-3.5 py-2 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
+            title="Register a Non-Person Entity (e.g., National Food Authority, DSWD, LGU, Corporation)"
+          >
+            <Building2 className="w-4 h-4 text-cyan-400" />
+            <span>+ Add Entity</span>
+          </button>
+
+          <button
             id="btn-register-member"
-            onClick={() => {
-              setForm({
-                branch_id: selectedBranch !== 'all' ? selectedBranch : (branches[0]?.id || 'branch_tar'),
-                member_type_id: memberTypes[0]?.id || 'mt_regular',
-                first_name: '',
-                last_name: '',
-                middle_name: '',
-                gender: 'Female',
-                birthdate: '1992-05-15',
-                email: '',
-                phone: '',
-                address: '',
-                tin_number: '',
-                notes: '',
-                custom_field_values: {}
-              });
-              setIsRegistering(true);
-            }}
+            onClick={() => openRegistrationModal('individual')}
             className="flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow transition cursor-pointer self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
@@ -504,8 +650,23 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
-                <h3 className="text-base font-bold text-white">Register Cooperative Member</h3>
-                <p className="text-xs text-slate-400">Member ID sequence is automatically formatted per branch rule.</p>
+                <h3 className="text-base font-bold text-white flex items-center space-x-2">
+                  {form.member_kind === 'entity' ? (
+                    <Building2 className="w-4 h-4 text-cyan-400" />
+                  ) : (
+                    <UserPlus className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span>
+                    {form.member_kind === 'entity'
+                      ? 'Register Non-Person Entity'
+                      : 'Register Cooperative Member'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {form.member_kind === 'entity'
+                    ? 'Register a government agency, corporation, LGU, or institutional partner (e.g., National Food Authority, DSWD).'
+                    : 'Member ID sequence is automatically formatted per branch rule.'}
+                </p>
               </div>
               <button onClick={() => setIsRegistering(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-5 h-5" />
@@ -513,6 +674,34 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
             </div>
 
             <form onSubmit={handleRegister} className="space-y-4">
+              {/* Registry Account Kind Selector */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, member_kind: 'individual', gender: 'Female', birthdate: form.birthdate || '1992-05-15' })}
+                  className={`flex items-center justify-center space-x-2 py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    form.member_kind === 'individual'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Individual Person</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, member_kind: 'entity', gender: 'Organization', birthdate: '' })}
+                  className={`flex items-center justify-center space-x-2 py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    form.member_kind === 'entity'
+                      ? 'bg-cyan-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Non-Person Entity (Agency / Org)</span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-slate-300 font-medium">Registering Branch</label>
@@ -535,48 +724,97 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={form.first_name}
-                    onChange={e => setForm({ ...form, first_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={form.last_name}
-                    onChange={e => setForm({ ...form, last_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Middle Name</label>
-                  <input
-                    type="text"
-                    value={form.middle_name}
-                    onChange={e => setForm({ ...form, middle_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Gender</label>
-                  <select
-                    value={form.gender}
-                    onChange={e => setForm({ ...form, gender: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
-                  >
-                    <option value="Female">Female</option>
-                    <option value="Male">Male</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                 <div>
+
+                {form.member_kind === 'entity' ? (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className="text-xs text-slate-300 font-medium">Entity / Organization Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g., National Food Authority, DSWD, Department of Agriculture"
+                        value={form.entity_name}
+                        onChange={e => setForm({ ...form, entity_name: e.target.value, first_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-cyan-500/40 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Entity Classification</label>
+                      <select
+                        value={form.entity_type}
+                        onChange={e => setForm({ ...form, entity_type: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
+                      >
+                        {ENTITY_CLASSIFICATIONS.map(t => (
+                          <option key={t} value={t}>{t}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Authorized Representative / Contact</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., Regional Director / Liaison Officer"
+                        value={form.contact_person}
+                        onChange={e => setForm({ ...form, contact_person: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Agency / SEC / CDA Reg. No.</label>
+                      <input
+                        type="text"
+                        placeholder="Optional charter or registration no."
+                        value={form.registration_no}
+                        onChange={e => setForm({ ...form, registration_no: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">First Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={form.first_name}
+                        onChange={e => setForm({ ...form, first_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Last Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={form.last_name}
+                        onChange={e => setForm({ ...form, last_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Middle Name</label>
+                      <input
+                        type="text"
+                        value={form.middle_name}
+                        onChange={e => setForm({ ...form, middle_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Gender</label>
+                      <select
+                        value={form.gender}
+                        onChange={e => setForm({ ...form, gender: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
+                      >
+                        <option value="Female">Female</option>
+                        <option value="Male">Male</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                    <div>
                       <label className="text-xs font-medium text-slate-300">Birthdate</label>
                       <input
                         type="date"
@@ -584,9 +822,13 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                         onChange={e => setForm({ ...form, birthdate: e.target.value })}
                         className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
                       />
-                  </div>
+                    </div>
+                  </>
+                )}
                 <div>
-                  <label className="text-xs text-slate-300 font-medium">Mobile Phone</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {form.member_kind === 'entity' ? 'Official Contact Phone' : 'Mobile Phone'}
+                  </label>
                   <input
                     type="text"
                     placeholder="+63 917 123 4567"
@@ -596,20 +838,24 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-xs text-slate-300 font-medium">Email Address</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {form.member_kind === 'entity' ? 'Official Email Address' : 'Email Address'}
+                  </label>
                   <input
                     type="email"
-                    placeholder="member@example.com"
+                    placeholder={form.member_kind === 'entity' ? 'records@agency.gov.ph' : 'member@example.com'}
                     value={form.email}
                     onChange={e => setForm({ ...form, email: e.target.value })}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-xs text-slate-300 font-medium">Residential Address</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {form.member_kind === 'entity' ? 'Office / Agency Address' : 'Residential Address'}
+                  </label>
                   <input
                     type="text"
-                    placeholder="Barangay, City/Municipality, Province"
+                    placeholder="Street, Barangay, City/Municipality, Province"
                     value={form.address}
                     onChange={e => setForm({ ...form, address: e.target.value })}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
@@ -638,14 +884,14 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     className="w-full mt-1 bg-slate-800 border border-amber-500/40 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                   />
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    Official Bureau of Internal Revenue (BIR) member registration identifier for tax exemption certificates.
+                    Official Bureau of Internal Revenue (BIR) registration identifier for tax exemption certificates.
                   </p>
                 </div>
                 <div className="sm:col-span-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-slate-300 font-medium flex items-center space-x-1.5">
                       <FileText className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Member Notes & Remarks</span>
+                      <span>{form.member_kind === 'entity' ? 'Entity Notes & Remarks' : 'Member Notes & Remarks'}</span>
                     </label>
                     <span className="text-[10px] text-slate-400">Optional internal notes</span>
                   </div>
@@ -769,7 +1015,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow"
                 >
-                  Register Member
+                  {form.member_kind === 'entity' ? 'Register Entity' : 'Register Member'}
                 </button>
               </div>
             </form>
@@ -784,11 +1030,24 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white flex items-center space-x-2">
-                  <Edit2 className="w-4 h-4 text-emerald-400" />
-                  <span>Edit Member Profile & TIN Record</span>
+                  {editForm.member_kind === 'entity' ? (
+                    <Building2 className="w-4 h-4 text-cyan-400" />
+                  ) : (
+                    <Edit2 className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span>
+                    {editForm.member_kind === 'entity'
+                      ? 'Edit Entity Profile & TIN Record'
+                      : 'Edit Member Profile & TIN Record'}
+                  </span>
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Updating member: <strong className="text-emerald-400 font-mono">{editingMember?.member_no}</strong> ({editForm.first_name} {editForm.last_name})
+                  Updating {editForm.member_kind === 'entity' ? 'entity' : 'member'}:{' '}
+                  <strong className="text-emerald-400 font-mono">{editingMember?.member_no}</strong> (
+                  {editForm.member_kind === 'entity'
+                    ? (editForm.entity_name || editForm.first_name)
+                    : `${editForm.first_name} ${editForm.last_name}`.trim()}
+                  )
                 </p>
               </div>
               <button onClick={() => setIsEditing(false)} className="text-slate-400 hover:text-white cursor-pointer">
@@ -797,6 +1056,34 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
             </div>
 
             <form onSubmit={handleUpdateMember} className="space-y-4">
+              {/* Registry Account Kind Toggle */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setEditForm({ ...editForm, member_kind: 'individual', gender: editForm.gender === 'Organization' ? 'Female' : editForm.gender, birthdate: editForm.birthdate || '1990-01-01' })}
+                  className={`flex items-center justify-center space-x-2 py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    editForm.member_kind === 'individual'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Individual Person</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditForm({ ...editForm, member_kind: 'entity', entity_name: editForm.entity_name || editForm.first_name, gender: 'Organization', birthdate: '' })}
+                  className={`flex items-center justify-center space-x-2 py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    editForm.member_kind === 'entity'
+                      ? 'bg-cyan-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Non-Person Entity (Agency / Org)</span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-slate-300 font-medium">Branch</label>
@@ -817,49 +1104,100 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     ))}
                   </select>
                 </div>
+
+                {editForm.member_kind === 'entity' ? (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className="text-xs text-slate-300 font-medium">Entity / Organization Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g., National Food Authority, DSWD"
+                        value={editForm.entity_name}
+                        onChange={e => setEditForm({ ...editForm, entity_name: e.target.value, first_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-cyan-500/40 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Entity Classification</label>
+                      <select
+                        value={editForm.entity_type}
+                        onChange={e => setEditForm({ ...editForm, entity_type: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
+                      >
+                        {ENTITY_CLASSIFICATIONS.map(t => (
+                          <option key={t} value={t}>{t}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Authorized Representative / Contact</label>
+                      <input
+                        type="text"
+                        value={editForm.contact_person}
+                        onChange={e => setEditForm({ ...editForm, contact_person: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Agency / SEC / CDA Reg. No.</label>
+                      <input
+                        type="text"
+                        value={editForm.registration_no}
+                        onChange={e => setEditForm({ ...editForm, registration_no: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">First Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editForm.first_name}
+                        onChange={e => setEditForm({ ...editForm, first_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Last Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editForm.last_name}
+                        onChange={e => setEditForm({ ...editForm, last_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Middle Name</label>
+                      <input
+                        type="text"
+                        value={editForm.middle_name}
+                        onChange={e => setEditForm({ ...editForm, middle_name: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 font-medium">Gender</label>
+                      <select
+                        value={editForm.gender}
+                        onChange={e => setEditForm({ ...editForm, gender: e.target.value })}
+                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
+                      >
+                        <option value="Female">Female</option>
+                        <option value="Male">Male</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                  </>
+                )}
                 <div>
-                  <label className="text-xs text-slate-300 font-medium">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editForm.first_name}
-                    onChange={e => setEditForm({ ...editForm, first_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editForm.last_name}
-                    onChange={e => setEditForm({ ...editForm, last_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Middle Name</label>
-                  <input
-                    type="text"
-                    value={editForm.middle_name}
-                    onChange={e => setEditForm({ ...editForm, middle_name: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Gender</label>
-                  <select
-                    value={editForm.gender}
-                    onChange={e => setEditForm({ ...editForm, gender: e.target.value })}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white cursor-pointer"
-                  >
-                    <option value="Female">Female</option>
-                    <option value="Male">Male</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs text-slate-300 font-medium">Mobile Phone</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {editForm.member_kind === 'entity' ? 'Official Contact Phone' : 'Mobile Phone'}
+                  </label>
                   <input
                     type="text"
                     value={editForm.phone}
@@ -867,17 +1205,21 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
                   />
                 </div>
+                {editForm.member_kind !== 'entity' && (
                   <div>
-                      <label className="text-xs font-medium text-slate-300">Birthdate</label>
-                      <input
-                        type="date"
-                        value={editForm.birthdate}
-                        onChange={e => setForm({ ...editForm, birthdate: e.target.value })}
-                        className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-                      />
+                    <label className="text-xs font-medium text-slate-300">Birthdate</label>
+                    <input
+                      type="date"
+                      value={editForm.birthdate}
+                      onChange={e => setEditForm({ ...editForm, birthdate: e.target.value })}
+                      className="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                    />
                   </div>
+                )}
                 <div className="sm:col-span-2">
-                  <label className="text-xs text-slate-300 font-medium">Email Address</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {editForm.member_kind === 'entity' ? 'Official Email Address' : 'Email Address'}
+                  </label>
                   <input
                     type="email"
                     value={editForm.email}
@@ -886,7 +1228,9 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-xs text-slate-300 font-medium">Residential Address</label>
+                  <label className="text-xs text-slate-300 font-medium">
+                    {editForm.member_kind === 'entity' ? 'Office / Agency Address' : 'Residential Address'}
+                  </label>
                   <input
                     type="text"
                     value={editForm.address}
@@ -917,20 +1261,20 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     className="w-full mt-1 bg-slate-800 border border-amber-500/40 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                   />
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    Official Bureau of Internal Revenue (BIR) member registration identifier for tax exemption certificates.
+                    Official Bureau of Internal Revenue (BIR) registration identifier for tax exemption certificates.
                   </p>
                 </div>
                 <div className="sm:col-span-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-slate-300 font-medium flex items-center space-x-1.5">
                       <FileText className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Member Notes & Remarks</span>
+                      <span>{editForm.member_kind === 'entity' ? 'Entity Notes & Remarks' : 'Member Notes & Remarks'}</span>
                     </label>
                     <span className="text-[10px] text-slate-400">Optional internal notes</span>
                   </div>
                   <textarea
                     rows={2}
-                    placeholder="Enter internal remarks, farm notes, special considerations, or membership annotations..."
+                    placeholder="Enter internal remarks, annotations, or special considerations..."
                     value={editForm.notes}
                     onChange={e => setEditForm({
                       ...editForm,
@@ -1009,10 +1353,10 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
       const baseUrl = (import.meta.env.VITE_BASE_URL || '').replace(/\/+$/, '');
 
       reader.onload = () => {
-        setForm({
-          ...form,
+        setEditForm(prev => ({
+          ...prev,
           custom_field_values: {
-            ...form.custom_field_values,
+            ...prev.custom_field_values,
             [fieldKey]: {
               name: file.name,
               type: file.type || 'application/octet-stream',
@@ -1022,7 +1366,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
               dataUrl: reader.result as string
             }
           }
-        });
+        }));
       };
 
       reader.readAsDataURL(file);
@@ -1087,11 +1431,18 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
-              onClick={() => setIsRegistering(true)}
+              onClick={() => openRegistrationModal('individual')}
               className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-xs font-semibold shadow-lg transition cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               <span>Register First Member</span>
+            </button>
+            <button
+              onClick={() => openRegistrationModal('entity')}
+              className="flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 px-4 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <Building2 className="w-4 h-4 text-cyan-400" />
+              <span>Add Non-Person Entity</span>
             </button>
             <button
               onClick={handleSeedSample}
@@ -1111,38 +1462,112 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           </div>
         </div>
       ) : viewMode === 'excel' ? (
-        <ExcelGridTable
-          title="Member Registry Spreadsheet Grid"
-          subtitle="Comprehensive directory of registered cooperative members. Includes real-time search, multi-column sorting, formula summary bar, and 1-click Excel export."
-          exportFileName="cooperative_members"
-          data={filtered}
-          columns={memberCols}
-          defaultSortKey="member_no"
-          onCustomExport={() => setIsExportModalOpen(true)}
-          toolbarExtra={
-            <button
-              onClick={() => setIsExportModalOpen(true)}
-              title="Custom column selection & 'Last name, First name MI' name formatting"
-              className="px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 hover:text-white text-xs font-semibold flex items-center space-x-1.5 transition cursor-pointer"
-            >
-              <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden xl:inline">Choose Columns</span>
-            </button>
-          }
-        />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 font-medium mr-1">Registry Filter:</span>
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('all')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  memberCategoryFilter === 'all'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                All ({branchFilteredMembers.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('individual')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  memberCategoryFilter === 'individual'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                Individuals ({individualCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('entity')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
+                  memberCategoryFilter === 'entity'
+                    ? 'bg-cyan-600 text-white'
+                    : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>Entities ({entityCount})</span>
+              </button>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Showing {filtered.length} of {branchFilteredMembers.length} registered accounts
+            </span>
+          </div>
+          <ExcelGridTable
+            title="Member Registry Spreadsheet Grid"
+            subtitle="Comprehensive directory of registered cooperative members and non-person entities. Includes real-time search, multi-column sorting, formula summary bar, and 1-click Excel export."
+            exportFileName="cooperative_members"
+            data={filtered}
+            columns={memberCols}
+            defaultSortKey="member_no"
+            onCustomExport={() => setIsExportModalOpen(true)}
+            toolbarExtra={
+              <button
+                onClick={() => setIsExportModalOpen(true)}
+                title="Custom column selection & 'Last name, First name MI' name formatting"
+                className="px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 hover:text-white text-xs font-semibold flex items-center space-x-1.5 transition cursor-pointer"
+              >
+                <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden xl:inline">Choose Columns</span>
+              </button>
+            }
+          />
+        </div>
       ) : (
         <>
           {/* Filter and Search Bar */}
-          <div className="flex flex-col sm:flex-row gap-3">
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
-                placeholder="Search by member name or ID..."
+                placeholder="Search by member or entity name, ID, TIN, or representative..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
               />
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl shrink-0">
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  memberCategoryFilter === 'all' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All ({branchFilteredMembers.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('individual')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  memberCategoryFilter === 'individual' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Individuals ({individualCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberCategoryFilter('entity')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center space-x-1 ${
+                  memberCategoryFilter === 'entity' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>Entities ({entityCount})</span>
+              </button>
             </div>
           </div>
 
@@ -1150,10 +1575,10 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
           {filtered.length === 0 ? (
             <div className="bg-slate-900/60 rounded-2xl p-10 border border-slate-800 text-center space-y-3">
               <Search className="w-8 h-8 text-slate-500 mx-auto" />
-              <p className="text-sm font-semibold text-slate-300">No members match your search criteria</p>
-              <p className="text-xs text-slate-500">Try clearing your search query or changing the branch filter.</p>
+              <p className="text-sm font-semibold text-slate-300">No members or entities match your search criteria</p>
+              <p className="text-xs text-slate-500">Try clearing your search query or changing the branch or category filter.</p>
               <button
-                onClick={() => { setSearchTerm(''); setSelectedBranch('all'); }}
+                onClick={() => { setSearchTerm(''); setSelectedBranch('all'); setMemberCategoryFilter('all'); }}
                 className="px-3.5 py-1.5 bg-slate-800 text-emerald-400 border border-slate-700 rounded-lg text-xs hover:bg-slate-700 cursor-pointer mt-1"
               >
                 Clear Search & Filters
@@ -1161,26 +1586,39 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filtered.map(m => (
+              {filtered.map(m => {
+                const isEnt = isEntityMember(m);
+                const entType = m.entity_type || m.custom_field_values?.entity_type;
+                const contactRep = m.contact_person || m.custom_field_values?.contact_person;
+                const regNo = m.registration_no || m.custom_field_values?.registration_no;
+                return (
                 <div key={m.id} className="bg-slate-900/80 rounded-2xl p-5 border border-slate-800 shadow-sm flex flex-col justify-between">
                   <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono text-emerald-400 font-bold">
                         {m.member_no}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
-                        {m.member_type_name}
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        {isEnt ? `Entity · ${entType || 'Organization'}` : m.member_type_name}
                       </span>
                     </div>
-                    <h3 className="text-sm font-bold text-white mt-2">
-                      {m.first_name} {m.middle_name} {m.last_name}
+                    <h3 className="text-sm font-bold text-white mt-2 flex items-center space-x-1.5">
+                      {isEnt && <Building2 className="w-4 h-4 text-cyan-400 shrink-0" />}
+                      <span>{formatMemberFullName(m)}</span>
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5 flex items-center">
                       <Building2 className="w-3.5 h-3.5 mr-1 text-slate-500" />
-                      {m.branch_name}
+                      <span>{m.branch_name}</span>
+                      {isEnt && regNo && <span className="ml-2 font-mono text-slate-500">· Reg: {regNo}</span>}
                     </p>
 
                     <div className="mt-3 pt-3 border-t border-slate-800/80 space-y-1.5 text-xs text-slate-300">
+                      {isEnt && contactRep && (
+                        <div className="flex items-center text-cyan-300/90">
+                          <Users className="w-3.5 h-3.5 mr-2 text-cyan-400 shrink-0" />
+                          <span>Rep: {contactRep}</span>
+                        </div>
+                      )}
                       {m.phone && (
                         <div className="flex items-center text-slate-400">
                           <Phone className="w-3.5 h-3.5 mr-2 text-slate-500 shrink-0" />
@@ -1223,9 +1661,9 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     )}
 
                     {/* Custom field attributes */}
-                    {m.custom_field_values && Object.keys(m.custom_field_values).filter(k => k !== 'tin_number' && k !== 'notes').length > 0 && (
+                    {m.custom_field_values && Object.keys(m.custom_field_values).filter(k => !['tin_number', 'notes', 'member_kind', 'is_entity', 'entity_name', 'entity_type', 'contact_person', 'registration_no'].includes(k)).length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-slate-800/60 text-[11px] space-y-1">
-                        {Object.entries(m.custom_field_values).filter(([k]) => k !== 'tin_number' && k !== 'notes').map(([k, v]) => (
+                        {Object.entries(m.custom_field_values).filter(([k]) => !['tin_number', 'notes', 'member_kind', 'is_entity', 'entity_name', 'entity_type', 'contact_person', 'registration_no'].includes(k)).map(([k, v]) => (
                           <div key={k} className="flex justify-between text-slate-400">
                             <span className="capitalize">{k.replace(/_/g, ' ')}:</span>
                             <span className="text-slate-200 font-medium">{String(v)}</span>
@@ -1249,7 +1687,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                       <button
                         onClick={() => handleOpenEdit(m)}
                         className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer transition"
-                        title="Edit Member & TIN"
+                        title="Edit Profile & TIN"
                       >
                         <Edit2 className="w-3 h-3 text-cyan-400" />
                         <span>Edit</span>
@@ -1257,7 +1695,8 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>
@@ -1296,7 +1735,7 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
         <ConfirmationModal
           isOpen={!!selectedMember}
           title="Delete Member"
-          message={`Are you sure you want to delete ${selectedMember?.first_name} ${selectedMember?.last_name}? This action cannot be easily undone.`}
+          message={`Are you sure you want to delete ${selectedMember ? formatMemberFullName(selectedMember) : ''}? This action cannot be easily undone.`}
           confirmText="Delete Member"
           type="danger"
           loading={isDeleting}

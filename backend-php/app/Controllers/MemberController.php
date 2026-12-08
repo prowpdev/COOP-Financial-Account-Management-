@@ -65,8 +65,21 @@ class MemberController extends BaseController
     public function store(): never
     {
         $input = $this->getRequestBody();
+        $isEntity = ($input['member_kind'] ?? '') === 'entity'
+            || !empty($input['is_entity'])
+            || (!empty($input['entity_name']) && empty($input['last_name']));
 
-        if (empty($input['first_name']) || empty($input['last_name'])) {
+        if ($isEntity) {
+            $entityName = trim((string)($input['entity_name'] ?? $input['first_name'] ?? ''));
+            if ($entityName === '') {
+                $this->error('Entity / organization name is required.', 422);
+            }
+            $input['member_kind'] = 'entity';
+            $input['is_entity'] = true;
+            $input['entity_name'] = $entityName;
+            $input['first_name'] = $entityName;
+            $input['last_name'] = '';
+        } elseif (empty($input['first_name']) || empty($input['last_name'])) {
             $this->error('First name and last name are required.', 422);
         }
 
@@ -75,7 +88,7 @@ class MemberController extends BaseController
         }
 
         $created = $this->members->create($input);
-        $this->success($created, 'Member registered successfully.', 201);
+        $this->success($created, $isEntity ? 'Entity registered successfully.' : 'Member registered successfully.', 201);
     }
 
     /**

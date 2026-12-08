@@ -1719,6 +1719,8 @@ deleteMemberType : async (id) =>{
     branch_id?: string;
     member_id?: string;
     ledger_type?: string;
+    gl_account_code?: string;
+    gl_account_id?: string;
     start_date?: string;
     end_date?: string;
     status?: string;
@@ -1731,6 +1733,8 @@ deleteMemberType : async (id) =>{
     if (params?.branch_id && params.branch_id !== 'all') queryParts.push(`branch_id=${encodeURIComponent(params.branch_id)}`);
     if (params?.member_id && params.member_id !== 'all') queryParts.push(`member_id=${encodeURIComponent(params.member_id)}`);
     if (params?.ledger_type && params.ledger_type !== 'all') queryParts.push(`ledger_type=${encodeURIComponent(params.ledger_type)}`);
+    if (params?.gl_account_code && params.gl_account_code !== 'all') queryParts.push(`gl_account_code=${encodeURIComponent(params.gl_account_code)}`);
+    if (params?.gl_account_id && params.gl_account_id !== 'all') queryParts.push(`gl_account_id=${encodeURIComponent(params.gl_account_id)}`);
     if (params?.start_date) queryParts.push(`start_date=${encodeURIComponent(params.start_date)}`);
     if (params?.end_date) queryParts.push(`end_date=${encodeURIComponent(params.end_date)}`);
     if (params?.status && params.status !== 'all') queryParts.push(`status=${encodeURIComponent(params.status)}`);

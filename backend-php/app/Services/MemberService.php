@@ -170,6 +170,32 @@ class MemberService
                     }
                 }
 
+                $memberKindRaw = strtolower(trim((string) ($this->findImportValue($normalizedMember, [
+                    'member_kind',
+                    'member_category',
+                    'account_kind',
+                ]) ?? '')));
+                $entityNameImport = trim((string) ($this->findImportValue($normalizedMember, [
+                    'entity_name',
+                    'organization_name',
+                    'agency_name',
+                    'company_name',
+                ]) ?? ''));
+                $entityTypeImport = trim((string) ($this->findImportValue($normalizedMember, [
+                    'entity_type',
+                    'organization_type',
+                ]) ?? ''));
+                $contactPersonImport = trim((string) ($this->findImportValue($normalizedMember, [
+                    'contact_person',
+                    'authorized_representative',
+                    'representative',
+                ]) ?? ''));
+                $registrationNoImport = trim((string) ($this->findImportValue($normalizedMember, [
+                    'registration_no',
+                    'sec_no',
+                    'cda_no',
+                ]) ?? ''));
+
                 $firstName = trim((string) ($this->findImportValue($normalizedMember, [
                     'first_name',
                     'first_name_separate',
@@ -187,6 +213,18 @@ class MemberService
                     'middle_name_separate',
                     'middle_initial',
                 ]) ?? ''));
+
+                $isEntityRow = in_array($memberKindRaw, ['entity', 'organization', 'org', 'non_person', 'non-person', 'institution'], true)
+                    || $entityNameImport !== '';
+
+                if ($isEntityRow) {
+                    $resolvedEntityName = $entityNameImport !== '' ? $entityNameImport : ($firstName !== '' ? $firstName : trim((string) ($this->findImportValue($normalizedMember, ['full_name', 'name', 'member_name']) ?? '')));
+                    $firstName = $resolvedEntityName;
+                    $lastName = '';
+                    $middleName = '';
+                    $entityNameImport = $resolvedEntityName;
+                }
+
                 $memberNoValue = $this->findImportValue($normalizedMember, [
                     'member_no',
                     'member_number',
@@ -205,8 +243,14 @@ class MemberService
                         STR_PAD_LEFT
                     );
                 }
-    
-                if ($firstName === '' || $lastName === '' || $memberNo === '') {
+
+                if ($isEntityRow) {
+                    if ($firstName === '' || $memberNo === '') {
+                        throw new \InvalidArgumentException(
+                            "Entity name and member number are required at index {$index}."
+                        );
+                    }
+                } elseif ($firstName === '' || $lastName === '' || $memberNo === '') {
                     throw new \InvalidArgumentException(
                         "First name, last name, and member number are required at index {$index}."
                     );
@@ -249,7 +293,9 @@ class MemberService
                         : null;
                 }
 
-                if (!$this->isValidDate($birthdate)) {
+                if ($isEntityRow && empty($birthdate)) {
+                    $birthdate = '1900-01-01';
+                } elseif (!$this->isValidDate($birthdate)) {
                     throw new \InvalidArgumentException(
                         "Invalid birthdate at index {$index}."
                     );
@@ -375,6 +421,20 @@ class MemberService
                     $mappedCustomFields[$customKey] = $value;
                 }
                 $customFields = $mappedCustomFields;
+                if ($isEntityRow) {
+                    $customFields['member_kind'] = 'entity';
+                    $customFields['is_entity'] = true;
+                    $customFields['entity_name'] = $entityNameImport;
+                    if ($entityTypeImport !== '') {
+                        $customFields['entity_type'] = $entityTypeImport;
+                    }
+                    if ($contactPersonImport !== '') {
+                        $customFields['contact_person'] = $contactPersonImport;
+                    }
+                    if ($registrationNoImport !== '') {
+                        $customFields['registration_no'] = $registrationNoImport;
+                    }
+                }
 
                 foreach ($customFields as $key => $value) {
                     $normalizedKey = $this->normalizeImportFieldName((string) $key);
@@ -553,9 +613,34 @@ class MemberService
             if (isset($member['custom_field_values']) && is_string($member['custom_field_values'])) {
                 $member['custom_field_values'] = json_decode($member['custom_field_values'], true) ?: [];
             }
+            $member = $this->hydrateEntityAttributes($member);
         }
 
         return $members;
+    }
+
+    /**
+     * Hydrate non-person entity attributes from custom_field_values onto member rows.
+     */
+    private function hydrateEntityAttributes(array $member): array
+    {
+        $cf = is_array($member['custom_field_values'] ?? null) ? $member['custom_field_values'] : [];
+        $kind = (string)($member['member_kind'] ?? $cf['member_kind'] ?? '');
+        $entityName = trim((string)($member['entity_name'] ?? $cf['entity_name'] ?? ''));
+        $isEntity = $kind === 'entity' || !empty($member['is_entity']) || !empty($cf['is_entity']) || ($entityName !== '' && trim((string)($member['last_name'] ?? '')) === '');
+
+        $member['member_kind'] = $isEntity ? 'entity' : ($kind ?: 'individual');
+        $member['is_entity'] = $isEntity;
+        if ($isEntity) {
+            $member['entity_name'] = $entityName !== '' ? $entityName : trim((string)($member['first_name'] ?? ''));
+            $member['entity_type'] = (string)($member['entity_type'] ?? $cf['entity_type'] ?? 'Organization');
+            $member['contact_person'] = (string)($member['contact_person'] ?? $cf['contact_person'] ?? '');
+            $member['registration_no'] = (string)($member['registration_no'] ?? $cf['registration_no'] ?? '');
+            if (($member['birthdate'] ?? '') === '1900-01-01') {
+                $member['birthdate'] = '';
+            }
+        }
+        return $member;
     }
 
     /**
@@ -580,7 +665,7 @@ class MemberService
             if (isset($member['custom_field_values']) && is_string($member['custom_field_values'])) {
                 $member['custom_field_values'] = json_decode($member['custom_field_values'], true) ?: [];
             }
-            return $member;
+            return $this->hydrateEntityAttributes($member);
         }
 
         return null;
@@ -593,6 +678,36 @@ class MemberService
     {
         $id = $data['id'] ?? ('mem_' . bin2hex(random_bytes(6)));
         $memberNo = $data['member_no'] ?? ('MEM-' . date('Y') . '-' . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT));
+        $isEntity = ($data['member_kind'] ?? '') === 'entity'
+            || !empty($data['is_entity'])
+            || (!empty($data['entity_name']) && empty($data['last_name']));
+
+        $customValues = is_array($data['custom_field_values'] ?? null) ? $data['custom_field_values'] : [];
+        $firstName = $isEntity
+            ? trim((string)($data['entity_name'] ?? $data['first_name'] ?? ''))
+            : trim((string)($data['first_name'] ?? ''));
+        $lastName = $isEntity ? '' : trim((string)($data['last_name'] ?? ''));
+        $middleName = $isEntity ? null : ($data['middle_name'] ?? null);
+        $rawGender = (string)($data['gender'] ?? 'Male');
+        $dbGender = in_array($rawGender, ['Male', 'Female', 'Other'], true) ? $rawGender : 'Other';
+        $rawBirthdate = trim((string)($data['birthdate'] ?? ''));
+        $dbBirthdate = $rawBirthdate !== '' ? $rawBirthdate : ($isEntity ? '1900-01-01' : date('Y-m-d', strtotime('-25 years')));
+
+        if ($isEntity) {
+            $customValues['member_kind'] = 'entity';
+            $customValues['is_entity'] = true;
+            $customValues['entity_name'] = $firstName;
+            $customValues['entity_type'] = (string)($data['entity_type'] ?? $customValues['entity_type'] ?? 'Government Agency');
+            if (!empty($data['contact_person'])) {
+                $customValues['contact_person'] = trim((string)$data['contact_person']);
+            }
+            if (!empty($data['registration_no'])) {
+                $customValues['registration_no'] = trim((string)$data['registration_no']);
+            }
+        } else {
+            $customValues['member_kind'] = 'individual';
+            $customValues['is_entity'] = false;
+        }
 
         $sql = "INSERT INTO members (
             id, member_no, branch_id, member_type_id, first_name, last_name, middle_name,
@@ -608,25 +723,25 @@ class MemberService
             'member_no'           => $memberNo,
             'branch_id'           => $data['branch_id'],
             'member_type_id'      => $data['member_type_id'] ?? 'mt_regular',
-            'first_name'          => $data['first_name'],
-            'last_name'           => $data['last_name'],
-            'middle_name'         => $data['middle_name'] ?? null,
-            'gender'              => $data['gender'] ?? 'Male',
-            'birthdate'           => $data['birthdate'] ?? date('Y-m-d', strtotime('-25 years')),
+            'first_name'          => $firstName,
+            'last_name'           => $lastName,
+            'middle_name'         => $middleName,
+            'gender'              => $dbGender,
+            'birthdate'           => $dbBirthdate,
             'email'               => $data['email'] ?? null,
             'phone'               => $data['phone'] ?? '',
             'address'             => $data['address'] ?? '',
             'status'              => $data['status'] ?? 'Active',
             'joined_date'         => $data['joined_date'] ?? date('Y-m-d'),
-            'custom_field_values' => isset($data['custom_field_values']) ? json_encode($data['custom_field_values']) : null,
+            'custom_field_values' => json_encode($customValues, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
         ]);
 
         $this->audit->recordAuditTrail(
             'members',
             'None',
-            ['id' => $id, 'member_no' => $memberNo, 'branch_id' => $data['branch_id']],
+            ['id' => $id, 'member_no' => $memberNo, 'branch_id' => $data['branch_id'], 'member_kind' => $isEntity ? 'entity' : 'individual'],
             (string)($data['created_by'] ?? 'System'),
-            'Member created',
+            $isEntity ? 'Entity created' : 'Member created',
             'CREATE'
         );
 
@@ -638,6 +753,56 @@ class MemberService
      */
     public function update(string $id, array $data): ?array
     {
+        $existing = $this->find($id);
+        if (!$existing) {
+            return null;
+        }
+
+        $existingCf = is_array($existing['custom_field_values'] ?? null) ? $existing['custom_field_values'] : [];
+        $incomingCf = is_array($data['custom_field_values'] ?? null) ? $data['custom_field_values'] : [];
+        $hasEntityUpdate = array_key_exists('member_kind', $data)
+            || array_key_exists('is_entity', $data)
+            || array_key_exists('entity_name', $data)
+            || array_key_exists('entity_type', $data)
+            || array_key_exists('contact_person', $data)
+            || array_key_exists('registration_no', $data);
+
+        $isEntity = ($data['member_kind'] ?? $existing['member_kind'] ?? 'individual') === 'entity' || !empty($data['is_entity']);
+        if ($hasEntityUpdate) {
+            if ($isEntity) {
+                $entityName = trim((string)($data['entity_name'] ?? $data['first_name'] ?? $existing['entity_name'] ?? $existing['first_name'] ?? ''));
+                $data['first_name'] = $entityName;
+                $data['last_name'] = '';
+                $data['middle_name'] = null;
+                if (isset($data['birthdate']) && trim((string)$data['birthdate']) === '') {
+                    $data['birthdate'] = '1900-01-01';
+                }
+                if (isset($data['gender']) && !in_array($data['gender'], ['Male', 'Female', 'Other'], true)) {
+                    $data['gender'] = 'Other';
+                }
+                $incomingCf['member_kind'] = 'entity';
+                $incomingCf['is_entity'] = true;
+                $incomingCf['entity_name'] = $entityName;
+                $incomingCf['entity_type'] = (string)($data['entity_type'] ?? $incomingCf['entity_type'] ?? $existing['entity_type'] ?? 'Organization');
+                $incomingCf['contact_person'] = (string)($data['contact_person'] ?? $incomingCf['contact_person'] ?? $existing['contact_person'] ?? '');
+                $incomingCf['registration_no'] = (string)($data['registration_no'] ?? $incomingCf['registration_no'] ?? $existing['registration_no'] ?? '');
+            } else {
+                $incomingCf['member_kind'] = 'individual';
+                $incomingCf['is_entity'] = false;
+                $incomingCf['entity_name'] = '';
+            }
+            $data['custom_field_values'] = array_merge($existingCf, $incomingCf);
+        } elseif (array_key_exists('custom_field_values', $data)) {
+            $data['custom_field_values'] = array_merge($existingCf, $incomingCf);
+        }
+
+        if (isset($data['gender']) && !in_array($data['gender'], ['Male', 'Female', 'Other'], true)) {
+            $data['gender'] = 'Other';
+        }
+        if (isset($data['birthdate']) && trim((string)$data['birthdate']) === '') {
+            $data['birthdate'] = '1900-01-01';
+        }
+
         $fields = [];
         $params = ['id' => $id];
 
