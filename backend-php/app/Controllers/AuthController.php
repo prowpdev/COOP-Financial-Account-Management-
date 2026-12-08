@@ -103,15 +103,18 @@ class AuthController extends BaseController
     public function register(): never
     {
         $input = $this->getRequestBody();
+       
 
         $username = trim($input['username'] ?? '');
         $email = trim($input['email'] ?? '');
         $fullName = trim($input['full_name'] ?? $input['name'] ?? '');
         $password = $input['password'] ?? '';
         $roleId = $input['role_id'] ?? 'role_loan_officer';
-        $branchId = $input['branch_id'] ?? 'branch_tar';
+        $branchId = $input['branch_id'] ?? NULL;
         $coopId = $input['coop_id'] ?? NULL;
-
+        //check branch
+        if(empty($branchId || $branchId === NULL)){$this->error('Please choose branch', 422);}
+        
         if (empty($username) || empty($email) || empty($fullName) || empty($password)) {
             $this->error('Username, email, full name, and password are required.', 422);
         }
@@ -387,7 +390,7 @@ class AuthController extends BaseController
 
             $this->json([
                 'success' => true,
-                'message' => "Welcome to ERP System - web application Your Member No is {$memberNo}.",
+                'message' => "Welcome to Mayap Care Agriculture Cooperative! Your Member No is {$memberNo}.",
                 'data' => [
                     'member' => $newMember,
                     'token' => $token,

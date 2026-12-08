@@ -10,14 +10,19 @@ interface ReportTemplatesSubpageProps {
   branchId?: string;
 }
 
-interface TemplateReportRow extends Record<string, any> {
-  id: string;
-  templateName: string;
+interface AccountReportRow {
+  accountId?: string;
   accountCode: string;
   accountName: string;
-  totalBalance: number;
-  periodBalances: Record<string, number>;
+  totalBalance: number | null;
+  periodBalances: Record<string, number | null>;
+}
+
+interface TemplateReportRow extends AccountReportRow, Record<string, any> {
+  id: string;
+  templateName: string;
   isTotal?: boolean;
+  isTemplateEnd?: boolean;
 }
 
 interface TrialBalanceAccount {
@@ -137,50 +142,84 @@ const loadTemplateReportData = async (
     });
   });
 
+  const accountRowsById = new Map<string, AccountReportRow>();
+  allAccountIds.forEach(accountId => {
+    const account = accounts.find(item => item.id === accountId);
+    const totalAccount = getAccountBalance(totalAccounts, accountId, account);
+    const periodBalances: Record<string, number> = {};
+
+    yearsWithActivity.forEach(year => {
+      const yearAccount = getAccountBalance(reportsByYear.get(year) || [], accountId, account);
+      periodBalances[year] = getAmount(yearAccount?.balance);
+    });
+
+    accountRowsById.set(accountId, {
+      accountId,
+      accountCode: String(account?.code ?? account?.account_code ?? totalAccount?.account_code ?? totalAccount?.code ?? ''),
+      accountName: String(account?.name ?? totalAccount?.name ?? `Unknown GL account (${accountId})`),
+      totalBalance: getAmount(totalAccount?.balance),
+      periodBalances
+    });
+  });
+
   const rows: TemplateReportRow[] = [];
-  const summaryRows: TemplateReportRow[] = [];
+  const templateTotals: TemplateReportRow[] = [];
   templates.forEach(template => {
     const accountIds = accountIdsByTemplate.get(template.id) || [];
     const templateName = template.field_label || 'Untitled report template';
     const templateRows = accountIds.map(accountId => {
-      const account = accounts.find(item => item.id === accountId);
-      const totalAccount = getAccountBalance(totalAccounts, accountId, account);
-      const accountCode = String(account?.code ?? account?.account_code ?? totalAccount?.account_code ?? totalAccount?.code ?? '');
-      const accountName = String(account?.name ?? totalAccount?.name ?? `Unknown GL account (${accountId})`);
-      const periodBalances: Record<string, number> = {};
-
-      yearsWithActivity.forEach(year => {
-        const yearAccount = getAccountBalance(reportsByYear.get(year) || [], accountId, account);
-        periodBalances[year] = getAmount(yearAccount?.balance);
-      });
-
+      const accountRow = accountRowsById.get(accountId);
+      if (!accountRow) {
+        throw new Error(`Could not load GL account ${accountId} for "${templateName}".`);
+      }
       return {
         id: `${template.id}-${accountId}`,
         templateName,
-        accountCode,
-        accountName,
-        totalBalance: getAmount(totalAccount?.balance),
-        periodBalances
+        ...accountRow
       };
     });
 
     rows.push(...templateRows);
+    if (templates.length > 1) {
+      rows.push({
+        id: `section-end-${template.id}`,
+        templateName,
+        accountCode: '',
+        accountName: templateName,
+        totalBalance: null,
+        periodBalances: Object.fromEntries(yearsWithActivity.map(year => [year, null])),
+        isTemplateEnd: true
+      });
+    }
+
     const periodBalances = Object.fromEntries(yearsWithActivity.map(year => [
       year,
-      sumMoney(templateRows.map(row => row.periodBalances[year]))
+      sumMoney(templateRows.map(row => getAmount(row.periodBalances[year])))
     ]));
-    summaryRows.push({
+    const templateTotal: TemplateReportRow = {
       id: `summary-${template.id}`,
       templateName,
       accountCode: '',
-      accountName: accountIds.length ? 'Template total' : 'No GL accounts',
-      totalBalance: sumMoney(templateRows.map(row => row.totalBalance)),
+      accountName: 'Template total',
+      totalBalance: sumMoney(templateRows.map(row => getAmount(row.totalBalance))),
       periodBalances,
       isTotal: true
-    });
+    };
+    if (templates.length > 1) {
+      rows.push(templateTotal);
+    }
+    templateTotals.push(templateTotal);
   });
 
-  return { rows, summaryRows, periodYears: yearsWithActivity };
+  if (templates.length > 1) {
+    return {
+      rows,
+      summaryRows: [],
+      periodYears: yearsWithActivity
+    };
+  }
+
+  return { rows, summaryRows: templateTotals, periodYears: yearsWithActivity };
 };
 
 const ReportTemplateReportView: React.FC<{
@@ -233,7 +272,7 @@ const ReportTemplateReportView: React.FC<{
     const amountColumn = (
       key: string,
       header: string,
-      accessor: (row: TemplateReportRow) => number
+      accessor: (row: TemplateReportRow) => number | null
     ): ExcelColumn<TemplateReportRow> => ({
       key,
       header,
@@ -242,9 +281,13 @@ const ReportTemplateReportView: React.FC<{
       align: 'right',
       minWidth: '170px',
       render: (value, row) => (
-        <span className={`font-mono ${row.isTotal ? 'font-bold text-emerald-300' : 'font-medium text-emerald-400'}`}>
-          {new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(getAmount(value))}
-        </span>
+        row.isTemplateEnd ? (
+          <span className="text-slate-600">—</span>
+        ) : (
+          <span className={`font-mono ${row.isTotal ? 'font-bold text-emerald-300' : 'font-medium text-emerald-400'}`}>
+            {new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(getAmount(value))}
+          </span>
+        )
       )
     });
 
@@ -255,8 +298,14 @@ const ReportTemplateReportView: React.FC<{
         header: 'Report template',
         accessor: row => row.templateName,
         render: (_value, row) => (
-          <span className={row.isTotal ? 'font-bold text-white' : 'text-slate-300'}>
-            {row.templateName}
+          <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+            row.isTemplateEnd
+              ? 'border-emerald-500/40 bg-emerald-500/15 font-bold text-emerald-200'
+              : row.isTotal
+              ? 'border-slate-600 bg-slate-800 font-bold text-white'
+              : 'border-slate-700 bg-slate-900 text-slate-300'
+          }`}>
+            {row.isTemplateEnd ? `End · ${row.templateName}` : row.templateName}
           </span>
         ),
         minWidth: '220px',
@@ -269,8 +318,14 @@ const ReportTemplateReportView: React.FC<{
         key: 'account',
         header: 'GL account',
         accessor: row => row.accountName,
-        render: (_value, row) => row.isTotal ? (
-          <span className="font-bold uppercase tracking-wide text-white">{row.accountName}</span>
+        render: (_value, row) => row.isTemplateEnd ? (
+          <span className="font-semibold text-emerald-200">
+            Report section complete: {row.templateName}
+          </span>
+        ) : row.isTotal ? (
+            <span className="font-bold uppercase tracking-wide text-white">
+            {row.accountName}
+          </span>
         ) : (
           <div className="min-w-40">
             <div className="font-semibold text-slate-100">{row.accountName}</div>
@@ -278,7 +333,8 @@ const ReportTemplateReportView: React.FC<{
           </div>
         ),
         minWidth: '220px',
-        sortable: false
+        sortable: false,
+        
       },
       amountColumn('totalBalance', 'Total balance', row => row.totalBalance),
       ...reportData.periodYears.map(year =>
@@ -338,6 +394,11 @@ const ReportTemplateReportView: React.FC<{
               data={reportData.rows}
               columns={columns}
               getRowId={row => row.id}
+              getRowClassName={row => row.isTemplateEnd
+                ? 'border-t border-emerald-500/40 bg-emerald-950/30'
+                : row.isTotal
+                ? 'border-t border-slate-700 bg-slate-950/50'
+                : ''}
               footerRows={reportData.summaryRows}
               defaultSortKey="account"
               enablePagination={false}

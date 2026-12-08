@@ -63,6 +63,7 @@ export interface ExcelGridTableProps<T> {
   subtitle?: string;
   exportFileName?: string;
   getRowId?: (item: T, index: number) => string;
+  getRowClassName?: (item: T) => string;
   onRowClick?: (item: T) => void;
   onRowView?: (item: T) => void;
   onRowEdit?: (item: T) => void;
@@ -96,6 +97,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
   subtitle,
   exportFileName = 'coopflex_export',
   getRowId = (item, idx) => item.id || `row_${idx}`,
+  getRowClassName,
   onRowClick,
   onRowView,
   onRowEdit,
@@ -982,7 +984,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                   <tr
                     key={rowId}
                     onClick={() => onRowClick && onRowClick(item)}
-                    className={`transition group cursor-pointer ${
+                    className={`transition group cursor-pointer ${getRowClassName?.(item) || ''} ${
                       isSelectedRow
                         ? 'excel-row-selected bg-emerald-950/20'
                         : rowIndex % 2 === 1

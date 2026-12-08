@@ -418,7 +418,6 @@ export const MembersModule: React.FC<MembersModuleProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      test
       <div className="bg-slate-900 rounded-2xl p-6 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">

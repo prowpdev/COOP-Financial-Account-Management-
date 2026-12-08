@@ -29,17 +29,40 @@ class MemberService
 
         $defaultBranchId = $data['branch_id'] ?? null;
         $defaultMemberTypeId = $data['default_member_type_id'] ?? null;
+        $coopId = null;
+        if (!empty($defaultBranchId)) {
+            $branchStmt = $this->db->prepare(
+                'SELECT coop_id FROM branches WHERE id = :branch_id LIMIT 1'
+            );
+            $branchStmt->execute([':branch_id' => $defaultBranchId]);
+            $branch = $branchStmt->fetch(PDO::FETCH_ASSOC);
+            $coopId = $branch['coop_id'] ?? null;
+        }
+
         $customFieldKeys = [];
-        $customFieldStmt = $this->db->query(
-            "SELECT field_key, label, active FROM custom_fields WHERE entity_type = 'Member'"
-        );
+        $customFieldSql = "
+            SELECT field_key, label, active
+            FROM custom_fields
+            WHERE entity_type = 'Member'
+              AND branch_id " . ($defaultBranchId === null ? 'IS NULL' : '= :branch_id') . "
+              AND coop_id " . ($coopId === null ? 'IS NULL' : '= :coop_id');
+        $customFieldStmt = $this->db->prepare($customFieldSql);
+        $customFieldParams = [];
+        if ($defaultBranchId !== null) {
+            $customFieldParams[':branch_id'] = $defaultBranchId;
+        }
+        if ($coopId !== null) {
+            $customFieldParams[':coop_id'] = $coopId;
+        }
+        $customFieldStmt->execute($customFieldParams);
         $activeCustomFieldKeys = [];
         foreach ($customFieldStmt->fetchAll(PDO::FETCH_ASSOC) as $customField) {
             $fieldKey = trim((string) ($customField['field_key'] ?? ''));
             if ($fieldKey === '') {
                 continue;
             }
-
+            // print_r($fieldKey);
+            // return [];
             $normalizedFieldKey = $this->normalizeImportFieldName($fieldKey);
             $customFieldKeys[$normalizedFieldKey] = $fieldKey;
             $activeCustomFieldKeys[$normalizedFieldKey] = (bool) ($customField['active'] ?? false);
@@ -56,6 +79,7 @@ class MemberService
             INSERT INTO custom_fields (
                 id,
                 branch_id,
+                coop_id,
                 entity_type,
                 field_key,
                 label,
@@ -67,6 +91,7 @@ class MemberService
             ) VALUES (
                 :id,
                 :branch_id,
+                :coop_id,
                 'Member',
                 :field_key,
                 :label,
@@ -367,6 +392,7 @@ class MemberService
                     $customFieldInsertStmt->execute([
                         ':id' => 'cf_' . bin2hex(random_bytes(8)),
                         ':branch_id' => $branchId,
+                        ':coop_id' => $coopId,
                         ':field_key' => $fieldKey,
                         ':label' => $label,
                     ]);

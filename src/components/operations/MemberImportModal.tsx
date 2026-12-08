@@ -1400,10 +1400,13 @@ export const MemberImportModal: React.FC<MemberImportModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={(e)=>{
+                  onClose(e);
+                  setStep(1);
+                }}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5 rounded-xl text-xs font-semibold shadow transition cursor-pointer ml-auto"
               >
-                Done & View Members
+                Done & View Membersss
               </button>
             </div>
           )}

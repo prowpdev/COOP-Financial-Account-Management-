@@ -78,6 +78,10 @@ class ReportTemplateController extends BaseController
      */
     public function destroy(string $id): never
     {
+        $id = $id ?: $this->getQuery('id');
+        if (!$id) {
+            $this->error('Report template ID is required.', 400);
+        }
         if (!$this->reportTemplates->delete($id)) {
             $this->error('Report template not found.', 404);
         }

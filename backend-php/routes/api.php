@@ -361,6 +361,7 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->post('/api/report-templates', [ReportTemplateController::class, 'store']);
     $router->put('/api/report-templates/:id', [ReportTemplateController::class, 'update']);
     $router->delete('/api/report-templates/:id', [ReportTemplateController::class, 'destroy']);
+    $router->delete('/api/report-templates', [ReportTemplateController::class, 'destroy']);
 
     // =========================================================================
     // 12. Financial Reports & Executive Dashboard
