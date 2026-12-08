@@ -149,7 +149,6 @@ class CustomFieldSeeder
             )
             ON DUPLICATE KEY UPDATE
                 entity_type = VALUES(entity_type),
-                field_key = VALUES(field_key),
                 label = VALUES(label),
                 field_type = VALUES(field_type),
                 options = VALUES(options),

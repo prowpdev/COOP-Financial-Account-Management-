@@ -16,6 +16,7 @@ class ConfigController extends BaseController
     public function all(): never 
     { 
         $user = $this->getCurrentUser();
+       
         $this->success($this->config->getAllConfig($user['cooperative_id']));
     }
 

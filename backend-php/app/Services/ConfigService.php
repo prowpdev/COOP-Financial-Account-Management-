@@ -32,7 +32,7 @@ class ConfigService
             'numbering_formats'             => $this->fetchAll('numbering_formats'),
             'approval_workflows'            => $this->fetchAll('approval_workflows'),
             'approval_rules'                => $this->fetchAll('approval_rules'),
-            'custom_fields'                 => $this->getCustomFields(),
+            'custom_fields'                 => $this->getCustomFields(null, $coop_id,null),
             'member_types'                  => $this->fetchAll('member_types'),
             'loan_products'                 => $this->fetchAll('loan_products'),
             'loan_product_versions'         => $this->fetchAll('loan_product_versions'),
@@ -724,11 +724,41 @@ class ConfigService
         return $raw;
     }
 
-    public function getCustomFields(?string $entityFilter = null): array
+    public function getCustomFields(
+        ?string $entityFilter = null,
+        ?string $coopId = null,
+        ?string $branchId = null
+    ): array
     {
+
+        $conditions = [];
+        $params = [];
+
+        if ($coopId !== null && trim($coopId) !== '') {
+            $conditions[] = 'coop_id = :coop_id';
+            $params[':coop_id'] = trim($coopId);
+        }
+
+        if ($branchId !== null && trim($branchId) !== '') {
+            $conditions[] = 'branch_id = :branch_id';
+            $params[':branch_id'] = trim($branchId);
+        } elseif ($coopId === null || trim($coopId) === '') {
+            $currentBranchId = $this->currentBranchId();
+            if ($currentBranchId !== null) {
+                $conditions[] = 'branch_id = :branch_id';
+                $params[':branch_id'] = $currentBranchId;
+            }
+        }
+
+        $sql = 'SELECT * FROM custom_fields';
+        if ($conditions !== []) {
+            $sql .= ' WHERE ' . implode(' AND ', $conditions);
+        }
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
         $rows = array_map(
             fn(array $row): array => $this->normalizeCustomFieldRow($row),
-            $this->fetchAll('custom_fields')
+            $stmt->fetchAll(PDO::FETCH_ASSOC)
         );
         usort($rows, static fn(array $a, array $b): int => ((int)($a['display_order'] ?? 0)) <=> ((int)($b['display_order'] ?? 0)));
 
@@ -783,6 +813,7 @@ class ConfigService
         INSERT INTO custom_fields (
             id,
             branch_id,
+            coop_id,
             entity_type,
             field_key,
             label,
@@ -795,6 +826,7 @@ class ConfigService
         VALUES (
             :id,
             :branch_id,
+            :coop_id,
             :entity_type,
             :field_key,
             :label,
@@ -806,7 +838,6 @@ class ConfigService
         )
         ON DUPLICATE KEY UPDATE
             entity_type = VALUES(entity_type),
-            field_key = VALUES(field_key),
             label = VALUES(label),
             field_type = VALUES(field_type),
             options = VALUES(options),
@@ -819,6 +850,7 @@ class ConfigService
         $stmt->execute([
             'id'            => $id,
             'branch_id'     => $data['branch_id'] ?? null,
+            'coop_id'     => $data['coop_id'] ?? null,
             'entity_type'   => $entity,
             'field_key'     => $fieldKey,
             'label'         => $label,

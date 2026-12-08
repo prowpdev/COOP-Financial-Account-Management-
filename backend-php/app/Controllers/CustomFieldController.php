@@ -18,12 +18,20 @@ class CustomFieldController extends BaseController
     public function index(): never
     {
         $entity = $this->getQuery('entity') ?? $this->getQuery('entity_type');
-        $this->success($this->config->getCustomFields($entity));
+        $coopId = $this->getQuery('coop_id');
+        $branchId = $this->getQuery('branch_id');
+        $this->success($this->config->getCustomFields(
+            $entity,
+            is_string($coopId) ? $coopId : null,
+            is_string($branchId) ? $branchId : null
+        ));
     }
     public function store(): never
     {
         $data = $this->getRequestBody();
         $data['branch_id'] = $this->getCurrentUserBranchId();
+        $user = $this->getCurrentUser();
+        $data['coop_id'] =$user['cooperative_id'];
         try {
             $this->success($this->config->saveCustomField($data), 'Custom field saved successfully.', 201);
         } catch (\InvalidArgumentException $e) {
@@ -33,7 +41,10 @@ class CustomFieldController extends BaseController
     public function update(string $id): never
     {
         try {
-            $this->success($this->config->updateCustomField($id, $this->getRequestBody()), 'Custom field updated successfully.');
+            $data = $this->getRequestBody();
+            $user = $this->getCurrentUser();
+            $data['coop_id'] =$user['cooperative_id'];
+            $this->success($this->config->updateCustomField($id, $data), 'Custom field updated successfully.');
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage(), 422);
         }
