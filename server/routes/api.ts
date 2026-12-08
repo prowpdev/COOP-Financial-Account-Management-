@@ -7489,7 +7489,10 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
           String(b.name || '').toLowerCase() === reqBranchRaw.toLowerCase()
       ) || branches[0];
 
-    const vTypeRaw = String(item?.voucher_type || '').trim().toUpperCase();
+    const rawVType = String(item?.voucher_type || '').trim().toUpperCase();
+    const jvNumberInput = String(item?.jv_number || '').trim();
+    const orNumberInput = String(item?.or_number || '').trim();
+    const vTypeRaw = rawVType || (orNumberInput && !jvNumberInput ? 'OR' : 'JV');
     const voucherPrefix =
       vTypeRaw === 'CD' || vTypeRaw === 'CDJ' || vTypeRaw === 'CDV'
         ? 'CD'
@@ -7497,7 +7500,7 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
         ? 'OR'
         : 'JV';
 
-    let voucherNo = String(item?.voucher_number || '').trim();
+    let voucherNo = String(item?.voucher_number || jvNumberInput || orNumberInput || '').trim();
     if (!voucherNo || existingVoucherSet.has(voucherNo.toUpperCase())) {
       if (voucherNo && existingVoucherSet.has(voucherNo.toUpperCase())) {
         errors.push(`${label}: Voucher number "${voucherNo}" already exists (skipped duplicate).`);
@@ -7508,27 +7511,52 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     }
     existingVoucherSet.add(voucherNo.toUpperCase());
 
+    const rawCustomValues =
+      item?.custom_field_values && typeof item.custom_field_values === 'object' && !Array.isArray(item.custom_field_values)
+        ? { ...item.custom_field_values }
+        : {};
+    const receivedFromText = String(item?.received_from || rawCustomValues.received_from || '').trim();
+    if (receivedFromText && !rawCustomValues.received_from) {
+      rawCustomValues.received_from = receivedFromText;
+    }
+
     let resolvedMemberId: string | null = item?.member_id ? String(item.member_id).trim() : null;
     let resolvedMemberName: string | null = null;
     if (!resolvedMemberId) {
       const mLine = normalizedLines.find(l => l.subsidiary_type === 'Member' && l.subsidiary_id);
       if (mLine) resolvedMemberId = mLine.subsidiary_id;
     }
+    const findMemberByKey = (key: string) => {
+      const lower = key.trim().toLowerCase();
+      if (!lower) return null;
+      return members.find((m: any) => {
+        const fullName = `${m.first_name || ''} ${m.last_name || ''}`.trim().toLowerCase();
+        const entityName = String(m.entity_name || '').trim().toLowerCase();
+        return (
+          String(m.id || '').toLowerCase() === lower ||
+          String(m.member_no || '').trim().toLowerCase() === lower ||
+          (fullName && fullName === lower) ||
+          (entityName && entityName === lower)
+        );
+      }) || null;
+    };
     if (resolvedMemberId) {
-      const mem = members.find(
-        (m: any) =>
-          m.id === resolvedMemberId ||
-          String(m.member_no || '').toLowerCase() === resolvedMemberId!.toLowerCase()
-      );
+      const mem = findMemberByKey(resolvedMemberId);
       if (mem) {
         resolvedMemberId = mem.id;
-        resolvedMemberName = `${mem.first_name} ${mem.last_name}`;
+        resolvedMemberName = mem.entity_name || `${mem.first_name || ''} ${mem.last_name || ''}`.trim();
+      }
+    } else if (receivedFromText) {
+      const mem = findMemberByKey(receivedFromText);
+      if (mem) {
+        resolvedMemberId = mem.id;
+        resolvedMemberName = mem.entity_name || `${mem.first_name || ''} ${mem.last_name || ''}`.trim();
       }
     }
 
     const defaultRefType =
       voucherPrefix === 'OR' ? 'CASH_RECEIPT' : voucherPrefix === 'CD' ? 'CASH_DISBURSEMENT' : 'JOURNAL_IMPORT';
-    const refId = String(item?.reference_id || '').trim() || voucherNo;
+    const refId = String(item?.reference_id || orNumberInput || '').trim() || voucherNo;
     const jvId = `jv_imp_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
     const nowIso = new Date().toISOString();
 
@@ -7547,9 +7575,7 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
       total_credit: totalCredit,
       period_id: targetPeriod?.id || 'period_current',
       status: 'Posted',
-      custom_field_values: (item?.custom_field_values && typeof item.custom_field_values === 'object' && !Array.isArray(item.custom_field_values))
-        ? item.custom_field_values
-        : {},
+      custom_field_values: rawCustomValues,
       created_by: actorName,
       posted_at: nowIso
     };
@@ -7658,41 +7684,84 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
       })
       .map((field: any) => normalizeHeaderKey(String(field.field_key || field.field_name || '')))
   );
+
+  const journalCoreIgnoredKeys = new Set([
+    'voucher_number', 'voucher_no', 'voucher_type', 'posting_date', 'date_of_transaction', 'transaction_date',
+    'branch', 'branch_id', 'description', 'particulars', 'member_id', 'reference_id', 'reference_type',
+    'account_code', 'account_id', 'debit', 'credit', 'debit_account', 'credit_account', 'debit_amount', 'credit_amount',
+    'subsidiary_id', 'subsidiary_type', 'custom_field_values', '__invalid_json'
+  ]);
+  const acceptedCustomTypes = ['Text', 'Number', 'Date', 'Currency', 'Checkbox', 'Phone', 'Email'];
+  const fieldsToAutoCreate = new Map<string, { field_name: string; field_label: string; field_type: string }>();
+
   if (Array.isArray(customFieldDefinitions)) {
     for (const definition of customFieldDefinitions) {
       const fieldKey = normalizeHeaderKey(String(definition?.field_name || definition?.field_key || ''));
       const fieldLabel = String(definition?.field_label || definition?.label || formatLabelFromKey(fieldKey)).trim();
-      if (!fieldKey || !fieldLabel || existingJournalFieldKeys.has(fieldKey)) continue;
-      const acceptedTypes = ['Text', 'Number', 'Date', 'Currency', 'Checkbox', 'Phone', 'Email'];
-      const fieldType = acceptedTypes.includes(String(definition?.field_type))
+      if (!fieldKey || !fieldLabel || existingJournalFieldKeys.has(fieldKey) || journalCoreIgnoredKeys.has(fieldKey)) continue;
+      const fieldType = acceptedCustomTypes.includes(String(definition?.field_type))
         ? String(definition.field_type)
         : 'Text';
-      const customField = {
-        id: `cf_journal_${fieldKey}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        entity: 'JournalEntry',
-        entity_type: 'JournalEntry',
+      fieldsToAutoCreate.set(fieldKey, {
         field_name: fieldKey,
-        field_key: fieldKey,
         field_label: fieldLabel,
-        label: fieldLabel,
-        field_type: fieldType,
-        options: [],
-        required: false,
-        is_required: false,
-        default_value: '',
-        active: true,
-        created_at: new Date().toISOString()
-      };
-      db.insert('custom_fields', customField);
-      existingJournalFieldKeys.add(fieldKey);
-      db.recordAudit(
-        `Journal Custom Field Created from CSV: ${fieldLabel}`,
-        null,
-        customField,
-        actorName,
-        `Auto-created journal custom field from CSV import`
-      );
+        field_type: fieldType
+      });
     }
+  }
+
+  // Also auto-detect any non-major keys persisted in custom_field_values across created entries
+  const entryCustomSamples = new Map<string, { rawKey: string; values: any[] }>();
+  for (const createdEntry of createdEntries) {
+    const cfv = createdEntry?.custom_field_values;
+    if (!cfv || typeof cfv !== 'object' || Array.isArray(cfv)) continue;
+    for (const [rawKey, rawVal] of Object.entries(cfv)) {
+      if (rawKey.startsWith('__')) continue;
+      const fieldKey = normalizeHeaderKey(rawKey);
+      if (!fieldKey || existingJournalFieldKeys.has(fieldKey) || fieldsToAutoCreate.has(fieldKey) || journalCoreIgnoredKeys.has(fieldKey)) continue;
+      const bucket = entryCustomSamples.get(fieldKey) || { rawKey, values: [] };
+      if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
+        bucket.values.push(rawVal);
+      }
+      entryCustomSamples.set(fieldKey, bucket);
+    }
+  }
+  for (const [fieldKey, sample] of entryCustomSamples.entries()) {
+    fieldsToAutoCreate.set(fieldKey, {
+      field_name: fieldKey,
+      field_label: formatLabelFromKey(sample.rawKey),
+      field_type: inferCsvFieldType(sample.values, fieldKey)
+    });
+  }
+
+  const newlyCreatedCustomFields: any[] = [];
+  for (const definition of fieldsToAutoCreate.values()) {
+    const customField = {
+      id: `cf_journal_${definition.field_name}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      entity: 'JournalEntry',
+      entity_type: 'JournalEntry',
+      field_name: definition.field_name,
+      field_key: definition.field_name,
+      field_label: definition.field_label,
+      label: definition.field_label,
+      field_type: definition.field_type,
+      options: [],
+      required: false,
+      is_required: false,
+      default_value: '',
+      active: true,
+      created_at: new Date().toISOString()
+    };
+    db.insert('custom_fields', customField);
+    existingJournalFieldKeys.add(definition.field_name);
+    newlyCreatedCustomFields.push(customField);
+    db.recordAudit(
+      `Journal Custom Field Created from CSV: ${definition.field_label}`,
+      null,
+      customField,
+      actorName,
+      `Auto-created journal custom field from CSV import`
+    );
   }
 
   db.recordAudit(
@@ -7701,6 +7770,7 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     {
       imported_count: createdEntries.length,
       skipped_count: skipped,
+      new_custom_fields_count: newlyCreatedCustomFields.length,
       vouchers: createdEntries.map(e => e.voucher_number)
     },
     actorName,
@@ -7715,7 +7785,9 @@ router.post(['/accounting/journals/import-csv', '/accounting/manual-journal/impo
     inserted: createdEntries.length,
     skipped,
     errors,
-    message: `Successfully imported ${createdEntries.length} journal voucher(s)${skipped > 0 ? ` (${skipped} skipped)` : ''}.`,
+    new_custom_fields: newlyCreatedCustomFields,
+    new_custom_fields_count: newlyCreatedCustomFields.length,
+    message: `Successfully imported ${createdEntries.length} journal voucher(s)${newlyCreatedCustomFields.length > 0 ? ` and auto-created ${newlyCreatedCustomFields.length} journal custom field(s)` : ''}${skipped > 0 ? ` (${skipped} skipped)` : ''}.`,
     data: createdEntries
   });
 });

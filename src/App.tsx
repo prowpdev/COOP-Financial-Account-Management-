@@ -562,13 +562,22 @@ export default function App() {
 
     const handleOpenSetup = () => setIsSetupWizardOpen(true);
     const handleOpenAuth = () => setIsAuthModalOpen(true);
+    const handleDataChanged = () => {
+      api.getCustomFields()
+        .then(res => {
+          if (Array.isArray(res?.data)) setCustomFields(res.data);
+        })
+        .catch(() => {});
+    };
 
     window.addEventListener('coop:open-setup-wizard', handleOpenSetup);
     window.addEventListener('coop:open-auth-modal', handleOpenAuth);
+    window.addEventListener('coop:data-changed', handleDataChanged);
 
     return () => {
       window.removeEventListener('coop:open-setup-wizard', handleOpenSetup);
       window.removeEventListener('coop:open-auth-modal', handleOpenAuth);
+      window.removeEventListener('coop:data-changed', handleDataChanged);
     };
   }, []);
  

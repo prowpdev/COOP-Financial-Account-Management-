@@ -31,7 +31,7 @@ import { Account, Branch, CustomField, JournalEntry, User, AccountingMapping, Me
 
 const isJournalEntryField = (field: CustomField): boolean => {
   const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
-  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journals';
+  return ent === 'journalentry' || ent === 'journal_entry' || ent === 'journal' || ent === 'journals';
 };
 
 const parseFieldOptions = (options: any): string[] => {
@@ -1565,8 +1565,8 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     voucher_cards: 'Voucher Cards',
     account_report: 'Account Ledger Report',
     mappings: 'GL Mappings',
-    cash_banks: 'Cash & Banks',
-    notes: 'Custom Report Builder'
+    cash_banks: 'Cash & Banks'
+    // notes: 'Custom Report Builder'
   };
 
   return (

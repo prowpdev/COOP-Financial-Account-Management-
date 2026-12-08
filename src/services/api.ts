@@ -1054,6 +1054,8 @@ getLoanApplications: async (params?: {
       count: number;
       inserted: number;
       skipped: number;
+      new_custom_fields?: any[];
+      new_custom_fields_count?: number;
       errors?: Array<{ voucher_number?: string; error: string }>;
       data: any[];
     }>('/accounting/journals/import-csv', {
