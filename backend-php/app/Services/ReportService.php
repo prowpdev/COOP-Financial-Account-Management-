@@ -2409,4 +2409,34 @@ class ReportService
             'all_entries' => $allEntries,
         ];
     }
+    public function getMemberData(string $id): ?array
+    {
+        $stmt = $this->db->prepare("
+            SELECT 
+                CONCAT(m.first_name, ' ', m.last_name) AS fullname
+            FROM members m
+            WHERE m.id = :id
+            LIMIT 1
+        ");
+
+        $stmt->execute(['id' => $id]);
+
+        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public function getJournalData(string $id): ?array
+    {
+        $stmt = $this->db->prepare("
+            SELECT 
+               subsidiary_id
+            FROM journal_lines m
+            WHERE journal_entry_id = :id
+            LIMIT 1
+        ");
+
+        $stmt->execute(['id' => $id]);
+
+        $memberId = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        return $this->getMemberData($memberId['subsidiary_id']);
+    }
 }

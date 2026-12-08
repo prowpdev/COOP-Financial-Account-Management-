@@ -5,18 +5,30 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Services\ReportService;
+use App\Models\JournalLineModel;
 use PDO;
 
 class ReportController extends BaseController
 {
     private ReportService $reports;
+    private JournalLineModel $journal_line;
 
     public function __construct(PDO $db)
     {
         parent::__construct($db);
         $this->reports = new ReportService($db);
+        $this->journal_line = new JournalLineModel($db);
     }
-
+    public function getMemberSubsidiaryData(string $id):array
+    {
+      
+        $this->success($this->reports->getMemberData($id));
+    }
+    public function getJournalSubsidiaryData(string $id):array
+    {
+      
+        $this->success($this->reports->getJournalData($id));
+    }
     /**
      * GET /api/accounting-periods
      */

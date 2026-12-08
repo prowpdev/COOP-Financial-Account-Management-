@@ -784,10 +784,10 @@ class AccountingService
             if ($hasCustomCol) {
                 $sql = "
                     INSERT INTO journal_entries (
-                        id, voucher_number, branch_id, posting_date, reference_type,
+                        id, voucher_number, branch_id, posting_date, reference_type, reference_id,
                         description, total_debit, total_credit, period_id, status, created_by, custom_field_values
                     ) VALUES (
-                        :id, :voucher_number, :branch_id, :posting_date, :reference_type,
+                        :id, :voucher_number, :branch_id, :posting_date, :reference_type, :reference_id,
                         :description, :total_debit, :total_credit, :period_id, 'Posted', :created_by, :custom_field_values
                     )
                 ";
@@ -798,6 +798,7 @@ class AccountingService
                     'branch_id'           => $branchId,
                     'posting_date'        => $postingDate,
                     'reference_type'      => $data['reference_type'] ?? $defaultRef,
+                    'reference_id'      => $data['reference_id'] ?? NULL,
                     'description'         => $data['description'] ?? ($prefix . ' Entry'),
                     'total_debit'         => $totalDebit,
                     'total_credit'        => $totalCredit,
@@ -808,10 +809,10 @@ class AccountingService
             } else {
                 $sql = "
                     INSERT INTO journal_entries (
-                        id, voucher_number, branch_id, posting_date, reference_type,
+                        id, voucher_number, branch_id, posting_date, reference_type, reference_id,
                         description, total_debit, total_credit, period_id, status, created_by
                     ) VALUES (
-                        :id, :voucher_number, :branch_id, :posting_date, :reference_type,
+                        :id, :voucher_number, :branch_id, :posting_date, :reference_type, :reference_id,
                         :description, :total_debit, :total_credit, :period_id, 'Posted', :created_by
                     )
                 ";
@@ -822,6 +823,7 @@ class AccountingService
                     'branch_id'      => $branchId,
                     'posting_date'   => $postingDate,
                     'reference_type' => $data['reference_type'] ?? $defaultRef,
+                    'reference_type' => $data['reference_id'] ?? "",
                     'description'    => $data['description'] ?? ($prefix . ' Entry'),
                     'total_debit'    => $totalDebit,
                     'total_credit'   => $totalCredit,

@@ -381,6 +381,10 @@ $router->get('/reports/member-transactions/:period_id', [ReportController::class
     $router->get('/api/reports/member-transactions/:period_id', [ReportController::class, 'memberTransactions']);
     $router->get('/reports/member-transactions', [ReportController::class, 'memberTransactions']);
     $router->get('/reports/member-transactions/:period_id', [ReportController::class, 'memberTransactions']);
+    //subsidiary 
+    $router->get('/get/journal/subsidiary/:id', [ReportController::class, 'getJournalSubsidiaryData']);
+    $router->get('/get/member/subsidiary/:id', [ReportController::class, 'getMemberSubsidiaryData']);
+
     // Subsidiary Ledger reports
     $router->get('/api/reports/subsidiary-ledger', [ReportController::class, 'subsidiaryLedger']);
     $router->get('/api/reports/subsidiary-ledger/:period_id', [ReportController::class, 'subsidiaryLedger']);
