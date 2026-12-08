@@ -19,15 +19,15 @@ import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
 import { AccountLedgerReport } from '../reports/AccountLedgerReport';
 import { AccountingMappingsView } from '../config/AccountingMappingsView';
 import { CashAccountsConfigView } from '../config/CashAccountsConfigView';
-import { CashReceiptJournal } from './CashReceiptJournal';
-import { CashDisbursementJournal } from './CashDisbursementJournal';
+// import { CashReceiptJournal } from './CashReceiptJournal';
+// import { CashDisbursementJournal } from './CashDisbursementJournal';
 import { AccountingOverviewDashboard } from './AccountingOverviewDashboard';
 import { GLReconciliationView } from './GLReconciliationView';
 import { SearchableSelect, SearchableOption } from '../common/SearchableSelect';
 import { CustomFileUploadField } from '../common/CustomFileUploadField';
 import { api } from '../../services/api';
 import { Account, Branch, CustomField, JournalEntry, User, AccountingMapping, Member } from '../../types';
-import { CustomReport } from '../reports/CustomReport';
+// import { CustomReport } from '../reports/CustomReport';
 
 const isJournalEntryField = (field: CustomField): boolean => {
   const ent = String(field.entity || field.entity_type || 'Member').trim().toLowerCase();
@@ -71,6 +71,12 @@ const formatCustomFieldText = (val: any): string => {
   return String(val);
 };
 
+const getMemberDisplayName = (member?: Member): string => {
+  if (!member) return '';
+  if (member.entity_name) return member.entity_name;
+  return [member.first_name, member.middle_name, member.last_name].filter(Boolean).join(' ');
+};
+
 interface AccountingModuleProps {
   accounts: Account[];
   branches: Branch[];
@@ -96,7 +102,7 @@ export type AccountingTabKey =
   | 'account_report'
   | 'mappings'
   | 'cash_banks'
-  | 'notes'
+  // | 'notes'
 
 export const AccountingModule: React.FC<AccountingModuleProps> = ({
   accounts,
@@ -120,6 +126,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [viewingVoucher, setViewingVoucher] = useState<JournalEntry | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isSubmittingJV, setIsSubmittingJV] = useState(false);
+  const [cdjDateFilter, setCdjDateFilter] = useState('');
   const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
   const [editingVoucherNumber, setEditingVoucherNumber] = useState<string | null>(null);
   const [voucherTypeToCreate, setVoucherTypeToCreate] = useState<'JV' | 'OR' | 'CD'>('JV');
@@ -314,167 +321,167 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   }, [selectedBranch]);
 
   // Columns for General Journal / Voucher Register Table
-  const generalJournalCols: ExcelColumn<JournalEntry>[] = [
-    {
-      key: 'voucher_number',
-      header: 'Voucher #',
-      width: '140px',
-      type: 'badge',
-      align: 'center',
-      sortable: true,
-      badgeColor: (val, item) => {
-        const v = String(val || item.voucher_number || '').toUpperCase();
-        if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-        if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-        return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
-      }
-    },
-    {
-      key: 'reference_id',
-      header: 'Reference ID / Source Doc #',
-      width: '160px',
-      type: 'text',
-      sortable: true,
-      render: (val, item) => (
-        <span className="font-mono text-xs font-semibold text-amber-400">
-          {(item as any).reference_id || val || item.voucher_number || '-'}
-        </span>
-      )
-    },
-    {
-      key: 'branch_id',
-      header: 'Branch',
-      width: '150px',
-      type: 'text',
-      sortable: true,
-      render: (val) => branches.find(b => b.id === val)?.name || 'Main Branch'
-    },
-    { key: 'posting_date', header: 'Posting Date', width: '120px', type: 'date', align: 'center', sortable: true },
-    {
-      key: 'reference_type',
-      header: 'Book / Stream',
-      width: '150px',
-      type: 'badge',
-      align: 'center',
-      sortable: true,
-      badgeColor: (val) => {
-        const s = String(val);
-        if (s.includes('PAYMENT') || s.includes('DEPOSIT') || s.includes('RECEIPT')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-        if (s.includes('RELEASE') || s.includes('WITHDRAW') || s.includes('EXPENSE')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-        return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
-      }
-    },
-    { key: 'description', header: 'Particulars & Explanation', width: '280px', type: 'text', sortable: true },
-    {
-      key: 'destination_accounts' as any,
-      header: 'Money Destination (Debits)',
-      width: '230px',
-      type: 'text',
-      sortable: true,
-      render: (val, item) => {
-        const text = val || (() => {
-          const debits = (item.lines || []).filter(l => Number(l.debit) > 0);
-          const titles = debits.map(l => l.account_code ? `${l.account_code} - ${l.account_name}` : l.account_name).filter(Boolean);
-          return titles.length > 0 ? Array.from(new Set(titles)).join('; ') : '-';
-        })();
-        return (
-          <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
-            {text}
-          </span>
-        );
-      }
-    },
-    {
-      key: 'source_accounts' as any,
-      header: 'Funding Source (Credits)',
-      width: '230px',
-      type: 'text',
-      sortable: true,
-      render: (val, item) => {
-        const text = val || (() => {
-          const credits = (item.lines || []).filter(l => Number(l.credit) > 0);
-          const titles = credits.map(l => l.account_code ? `${l.account_code} - ${l.account_name}` : l.account_name).filter(Boolean);
-          return titles.length > 0 ? Array.from(new Set(titles)).join('; ') : '-';
-        })();
-        return (
-          <span className="font-mono text-xs text-blue-300 font-medium truncate block" title={text}>
-            {text}
-          </span>
-        );
-      }
-    },
-    {
-      key: 'total_debit',
-      header: 'Total Debit (₱)',
-      width: '150px',
-      type: 'currency',
-      align: 'right',
-      sortable: true,
-      render: (val) => (
-        <span className="font-mono font-bold text-emerald-400">
-          ₱{(Number(val) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-        </span>
-      )
-    },
-    {
-      key: 'total_credit',
-      header: 'Total Credit (₱)',
-      width: '150px',
-      type: 'currency',
-      align: 'right',
-      sortable: true,
-      render: (val) => (
-        <span className="font-mono font-bold text-blue-400">
-          ₱{(Number(val) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-        </span>
-      )
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      width: '100px',
-      type: 'badge',
-      align: 'center',
-      sortable: true,
-      badgeColor: () => 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-    },
-    { key: 'created_by', header: 'Prepared By', width: '140px', type: 'text', sortable: true },
-    {
-      key: 'posted_at',
-      header: 'Posted Timestamp',
-      width: '170px',
-      type: 'date',
-      sortable: true,
-      render: (val) => <span className="text-slate-400">{val ? new Date(val).toLocaleString() : '-'}</span>
-    },
-    ...journalCustomFields.map((cf): ExcelColumn<JournalEntry> => {
-      const key = cf.field_key || cf.field_name || '';
-      const label = cf.label || cf.field_label || key;
-      return {
-        key: `cf_${key}`,
-        header: label,
-        width: '160px',
-        type: 'text',
-        sortable: true,
-        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
-        render: (_, item) => {
-          const val = item.custom_field_values?.[key];
-          if (!hasCustomValue(val)) {
-            return <span className="text-slate-600">-</span>;
-          }
-          if (typeof val === 'object') {
-            return (
-              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[11px] font-medium">
-                <Paperclip className="w-3 h-3 shrink-0" />
-                <span className="truncate max-w-[120px]">{formatCustomFieldText(val)}</span>
-              </span>
-            );
-          }
-          return <span className="text-xs text-slate-200">{String(val)}</span>;
-        }
-      };
-    })
-  ];
+  // const generalJournalCols: ExcelColumn<JournalEntry>[] = [
+  //   {
+  //     key: 'voucher_number',
+  //     header: 'Voucher #',
+  //     width: '140px',
+  //     type: 'badge',
+  //     align: 'center',
+  //     sortable: true,
+  //     badgeColor: (val, item) => {
+  //       const v = String(val || item.voucher_number || '').toUpperCase();
+  //       if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+  //       if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+  //       return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
+  //     }
+  //   },
+  //   {
+  //     key: 'reference_id',
+  //     header: 'Reference ID / Source Doc #',
+  //     width: '160px',
+  //     type: 'text',
+  //     sortable: true,
+  //     render: (val, item) => (
+  //       <span className="font-mono text-xs font-semibold text-white-400">
+  //         {(item as any).reference_id || val || item.voucher_number || '-'}
+  //       </span>
+  //     )
+  //   },
+  //   {
+  //     key: 'branch_id',
+  //     header: 'Branch',
+  //     width: '150px',
+  //     type: 'text',
+  //     sortable: true,
+  //     render: (val) => branches.find(b => b.id === val)?.name || 'Main Branch'
+  //   },
+  //   { key: 'posting_date', header: 'Posting Date', width: '120px', type: 'date', align: 'center', sortable: true },
+  //   {
+  //     key: 'reference_type',
+  //     header: 'Book / Stream',
+  //     width: '150px',
+  //     type: 'badge',
+  //     align: 'center',
+  //     sortable: true,
+  //     badgeColor: (val) => {
+  //       const s = String(val);
+  //       if (s.includes('PAYMENT') || s.includes('DEPOSIT') || s.includes('RECEIPT')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+  //       if (s.includes('RELEASE') || s.includes('WITHDRAW') || s.includes('EXPENSE')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+  //       return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
+  //     }
+  //   },
+  //   { key: 'description', header: 'Particulars & Explanation', width: '280px', type: 'text', sortable: true },
+  //   {
+  //     key: 'destination_accounts' as any,
+  //     header: 'Money Destination (Debits)',
+  //     width: '230px',
+  //     type: 'text',
+  //     sortable: true,
+  //     render: (val, item) => {
+  //       const text = val || (() => {
+  //         const debits = (item.lines || []).filter(l => Number(l.debit) > 0);
+  //         const titles = debits.map(l => l.account_code ? `${l.account_code} - ${l.account_name}` : l.account_name).filter(Boolean);
+  //         return titles.length > 0 ? Array.from(new Set(titles)).join('; ') : '-';
+  //       })();
+  //       return (
+  //         <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
+  //           {text}
+  //         </span>
+  //       );
+  //     }
+  //   },
+  //   {
+  //     key: 'source_accounts' as any,
+  //     header: 'Funding Source (Credits)',
+  //     width: '230px',
+  //     type: 'text',
+  //     sortable: true,
+  //     render: (val, item) => {
+  //       const text = val || (() => {
+  //         const credits = (item.lines || []).filter(l => Number(l.credit) > 0);
+  //         const titles = credits.map(l => l.account_code ? `${l.account_code} - ${l.account_name}` : l.account_name).filter(Boolean);
+  //         return titles.length > 0 ? Array.from(new Set(titles)).join('; ') : '-';
+  //       })();
+  //       return (
+  //         <span className="font-mono text-xs text-blue-300 font-medium truncate block" title={text}>
+  //           {text}
+  //         </span>
+  //       );
+  //     }
+  //   },
+  //   {
+  //     key: 'total_debit',
+  //     header: 'Total Debit (₱)',
+  //     width: '150px',
+  //     type: 'currency',
+  //     align: 'right',
+  //     sortable: true,
+  //     render: (val) => (
+  //       <span className="font-mono font-bold text-emerald-400">
+  //         ₱{(Number(val) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+  //       </span>
+  //     )
+  //   },
+  //   {
+  //     key: 'total_credit',
+  //     header: 'Total Credit (₱)',
+  //     width: '150px',
+  //     type: 'currency',
+  //     align: 'right',
+  //     sortable: true,
+  //     render: (val) => (
+  //       <span className="font-mono font-bold text-blue-400">
+  //         ₱{(Number(val) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+  //       </span>
+  //     )
+  //   },
+  //   {
+  //     key: 'status',
+  //     header: 'Status',
+  //     width: '100px',
+  //     type: 'badge',
+  //     align: 'center',
+  //     sortable: true,
+  //     badgeColor: () => 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+  //   },
+  //   { key: 'created_by', header: 'Prepared By', width: '140px', type: 'text', sortable: true },
+  //   {
+  //     key: 'posted_at',
+  //     header: 'Posted Timestamp',
+  //     width: '170px',
+  //     type: 'date',
+  //     sortable: true,
+  //     render: (val) => <span className="text-slate-400">{val ? new Date(val).toLocaleString() : '-'}</span>
+  //   },
+  //   ...journalCustomFields.map((cf): ExcelColumn<JournalEntry> => {
+  //     const key = cf.field_key || cf.field_name || '';
+  //     const label = cf.label || cf.field_label || key;
+  //     return {
+  //       key: `cf_${key}`,
+  //       header: label,
+  //       width: '160px',
+  //       type: 'text',
+  //       sortable: true,
+  //       accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+  //       render: (_, item) => {
+  //         const val = item.custom_field_values?.[key];
+  //         if (!hasCustomValue(val)) {
+  //           return <span className="text-slate-600">-</span>;
+  //         }
+  //         if (typeof val === 'object') {
+  //           return (
+  //             <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[11px] font-medium">
+  //               <Paperclip className="w-3 h-3 shrink-0" />
+  //               <span className="truncate max-w-[120px]">{formatCustomFieldText(val)}</span>
+  //             </span>
+  //           );
+  //         }
+  //         return <span className="text-xs text-slate-200">{String(val)}</span>;
+  //       }
+  //     };
+  //   })
+  // ];
 
   const safeJournals = Array.isArray(journals) ? journals : [];
 
@@ -501,6 +508,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   // Flattened General Ledger Line Items
   const flattenedLedgerLines = useMemo(() => {
     const lines: any[] = [];
+    const availableMembers = propMembers?.length ? propMembers : membersList;
     filteredJournals.forEach(j => {
       const debitLines = (j.lines || []).filter(line => Number(line.debit) > 0);
       const creditLines = (j.lines || []).filter(line => Number(line.credit) > 0);
@@ -515,14 +523,23 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         const destination_gl_account = isDebit ? lineAccount : destSummary;
         const contra_gl_account = isDebit ? contraSummary : lineAccount;
 
+        const isMemberSubsidiary = String(l.subsidiary_type || '').toLowerCase() === 'member';
+        const memberId = isMemberSubsidiary ? l.subsidiary_id : j.member_id;
+        const member = availableMembers.find(item => item.id === memberId);
+        const subsidiaryAccount = getMemberDisplayName(member) ||
+          j.member_name ||
+          (isMemberSubsidiary ? l.subsidiary_id : '');
+
         lines.push({
           id: `${j.id}_${l.id || idx}`,
           journal_entry_id: j.id,
+          subsidiary_account: subsidiaryAccount,
           status: j.status,
           voucher_number: j.voucher_number,
-          reference_id: (j as any).reference_id || (l as any).reference_id || j.voucher_number || '-',
+          reference_id: (j as any).reference_id || (l as any).reference_id,
           posting_date: j.posting_date,
           reference_type: j.reference_type,
+          member_name: j.member_name,
           voucher_desc: j.description,
           account_code: l.account_code,
           account_name: l.account_name,
@@ -537,62 +554,134 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       });
     });
     return lines;
-  }, [filteredJournals, branches]);
+  }, [filteredJournals, branches, membersList, propMembers]);
+
+  const cashReceiptJournalIds = useMemo(() => new Set(
+    filteredJournals.filter(j => {
+      const ref = (j.reference_type || '').toUpperCase();
+      const voucherNumber = (j.voucher_number || '').toUpperCase();
+      const voucherType = (j.voucher_type || '').toUpperCase();
+      return voucherType === 'OR' ||
+        voucherType === 'CRJ' ||
+        voucherNumber.includes('-OR-') ||
+        voucherNumber.startsWith('OR') ||
+        ref.includes('PAYMENT') ||
+        ref.includes('DEPOSIT') ||
+        ref.includes('RECEIPT') ||
+        ref.includes('COLLECTION') ||
+        ref.includes('CAPITAL');
+    }).map(j => j.id)
+  ), [filteredJournals]);
+
+  const cashReceiptLedgerLines = useMemo(
+    () => flattenedLedgerLines.filter(line => cashReceiptJournalIds.has(line.journal_entry_id)),
+    [flattenedLedgerLines, cashReceiptJournalIds]
+  );
+
+  const cashDisbursementJournalIds = useMemo(() => new Set(
+    filteredJournals.filter(j => {
+      const ref = (j.reference_type || '').toUpperCase();
+      const voucherNumber = (j.voucher_number || '').toUpperCase();
+      const voucherType = (j.voucher_type || '').toUpperCase();
+      return voucherType === 'CD' ||
+        voucherType === 'CDJ' ||
+        voucherNumber.includes('-CD-') ||
+        voucherNumber.startsWith('CD') ||
+        ref.includes('RELEASE') ||
+        ref.includes('WITHDRAWAL') ||
+        ref.includes('EXPENSE') ||
+        ref.includes('DISBURSEMENT') ||
+        ref.includes('PAYOUT');
+    }).map(j => j.id)
+  ), [filteredJournals]);
+
+  const cashDisbursementLedgerLines = useMemo(
+    () => flattenedLedgerLines.filter(line =>
+      cashDisbursementJournalIds.has(line.journal_entry_id) &&
+      (!cdjDateFilter || line.posting_date === cdjDateFilter)
+    ),
+    [flattenedLedgerLines, cashDisbursementJournalIds, cdjDateFilter]
+  );
 
   const generalLedgerCols: ExcelColumn<any>[] = [
     {
-      key: 'voucher_number',
-      header: 'Voucher #',
+      key: 'reference_id',
+      header: 'OR',
       width: '130px',
       type: 'badge',
       align: 'center',
       sortable: true,
       badgeColor: (val) => {
-        const v = String(val || '').toUpperCase();
-        if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-        if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-        return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
+        // const v = String(val || '').toUpperCase();
+        // if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+        // if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+        return 'text-emerald-300 border-blue-500/0';
       }
     },
-    {
-      key: 'reference_id',
-      header: 'Reference ID / Source Ref',
-      width: '150px',
+    // {
+    //   key: 'reference_id',
+    //   header: 'OR,JV or DV',
+    //   width: '150px',
+    //   type: 'text',
+    //   sortable: true,
+    //   render: (val, item) => (
+    //     <span className="font-mono text-xs font-semibold text-white-400">
+    //       {item.reference_id || val || '-'}
+    //     </span>
+    //   )
+    // },
+    { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
+        {
+      key: 'subsidiary_account',
+      header: 'Member',
+      width: '250px',
       type: 'text',
+      align: 'left',
       sortable: true,
-      render: (val, item) => (
-        <span className="font-mono text-xs font-semibold text-amber-400">
-          {item.reference_id || val || '-'}
+      render: (val) => (
+        <span className="font-mono text-xs font-semibold text-white-400">
+          {val || '-'}
         </span>
       )
     },
-    { key: 'posting_date', header: 'Posting Date', width: '115px', type: 'date', align: 'center', sortable: true },
     {
       key: 'account_code',
-      header: 'Account Code',
-      width: '120px',
+      header: 'Journal Entry',
+      width: '350px',
       type: 'text',
-      align: 'center',
+      align: 'left',
       sortable: true,
-      render: (val) => <span className="font-mono font-bold text-emerald-400">{val}</span>
-    },
-    { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
-    { key: 'voucher_desc', header: 'Transaction Particulars & Description', width: '270px', type: 'text', sortable: true },
-    {
-      key: 'destination_gl_account',
-      header: 'Money Destination / Contra GL',
-      width: '230px',
-      type: 'text',
-      sortable: true,
-      render: (val, item) => {
-        const text = val || item.contra_gl_account || '-';
-        return (
-          <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
-            {text}
-          </span>
-        );
+      render: (val,item) => {
+        // console.log(item.journal_entry_id);
+
+        // api.getJournalSubsidiaryData(item.journal_entry_id).then(res =>{
+        //   console.log(res.data);
+        //   fullname = res.data.fullname
+        // })
+        return(
+          <>
+          <span className="font-mono font-bold text-emerald-400">{val}</span> - {item.account_name}
+          </>
+        )
       }
     },
+    // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
+    { key: 'voucher_desc', header: ' Particulars', width: '270px', type: 'text', sortable: true },
+    // {
+    //   key: 'destination_gl_account',
+    //   header: 'Money Destination / Contra GL',
+    //   width: '230px',
+    //   type: 'text',
+    //   sortable: true,
+    //   render: (val, item) => {
+    //     const text = val || item.contra_gl_account || '-';
+    //     return (
+    //       <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
+    //         {text}
+    //       </span>
+    //     );
+    //   }
+    // },
     {
       key: 'debit',
       header: 'Debit (₱)',
@@ -619,16 +708,411 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         </span>
       ) : <span className="text-slate-600">-</span>
     },
+    // {
+    //   key: 'reference_type',
+    //   header: 'Origin Module',
+    //   width: '140px',
+    //   type: 'badge',
+    //   align: 'center',
+    //   sortable: true,
+    //   badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
+    // },
+    // { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
+    ...journalCustomFields.map((cf): ExcelColumn<any> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
+        }
+      };
+    })
+  ];
+  // CDJ
+  const cashDisbursementCols: ExcelColumn<any>[] = [
+    { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
     {
-      key: 'reference_type',
-      header: 'Origin Module',
-      width: '140px',
+      key: 'subsidiary_account',
+      header: 'Member',
+      width: '250px',
+      type: 'text',
+      align: 'left',
+      sortable: true,
+      render: (val) => (
+        <span className="font-mono text-xs font-semibold text-white-400">
+          {val || '-'}
+        </span>
+      )
+    },
+
+    {
+      key: 'reference_id',
+      header: 'CD',
+      width: '130px',
       type: 'badge',
       align: 'center',
       sortable: true,
-      badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
+      badgeColor: (val) => {
+        const v = String(val || '').toUpperCase();
+        // if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+        // if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+        return 'text-emerald-300 border-emerald-500/0';
+      }
     },
-    { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
+    // {
+    //   key: 'voucher_number',
+    //   header: 'CD',
+    //   width: '150px',
+    //   type: 'text',
+    //   sortable: true,
+    //   render: (val, item) => (
+    //     <span className="font-mono text-xs font-semibold text-white-400">
+    //       {item.reference_id || val || '-'}
+    //     </span>
+    //   )
+    // },
+    { key: 'voucher_desc', header: 'Particulars', width: '270px', type: 'text', sortable: true },
+    // {
+    //   key: 'account_code',
+    //   header: 'Account Code',
+    //   width: '250px',
+    //   type: 'text',
+    //   align: 'center',
+    //   sortable: true,
+    //   render: (val,item) => {
+    //     return(
+    //       <>
+    //       <span className="font-mono font-bold text-emerald-400">{val}</span>-{item.account_name}
+    //       </>
+    //     )
+    //   }
+    // },
+    // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
+    {
+      key: 'account_code',
+      header: 'Account Code',
+      width: '230px',
+      type: 'text',
+      sortable: true,
+      render: (val, item) => {
+        const text = val || item.account_name || '-';
+        return (
+          <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
+            {text} - {item.account_name}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'debit',
+      header: 'Debit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-emerald-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    {
+      key: 'credit',
+      header: 'Credit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-rose-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    // {
+    //   key: 'reference_type',
+    //   header: 'Origin Module',
+    //   width: '140px',
+    //   type: 'badge',
+    //   align: 'center',
+    //   sortable: true,
+    //   badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
+    // },
+    // { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
+    ...journalCustomFields.map((cf): ExcelColumn<any> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
+        }
+      };
+    })
+  ];
+  // CRJ
+  const cashReceiptCols: ExcelColumn<any>[] = [
+    { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
+    {
+      key: 'subsidiary_account',
+      header: 'Member',
+      width: '200px',
+      type: 'text',
+      align: 'left',
+      sortable: true,
+      render: (val) => (
+        <span className="font-mono text-xs font-semibold text-white-400">
+          {val || '-'}
+        </span>
+      )
+    },
+
+    {
+      key: 'reference_id',
+      header: 'OR',
+      width: '130px',
+      type: 'badge',
+      align: 'center',
+      sortable: true,
+      badgeColor: (val) => {
+        const v = String(val || '').toUpperCase();
+        // if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+        // if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+        return ' text-emerald-300 border-emerald-500/0';
+      }
+    },
+    // {
+    //   key: 'voucher_number',
+    //   header: 'CD',
+    //   width: '150px',
+    //   type: 'text',
+    //   sortable: true,
+    //   render: (val, item) => (
+    //     <span className="font-mono text-xs font-semibold text-white-400">
+    //       {item.reference_id || val || '-'}
+    //     </span>
+    //   )
+    // },
+    { key: 'voucher_desc', header: 'Particulars', width: '270px', type: 'text', sortable: true },
+    // {
+    //   key: 'account_code',
+    //   header: 'Account Code',
+    //   width: '250px',
+    //   type: 'text',
+    //   align: 'center',
+    //   sortable: true,
+    //   render: (val,item) => {
+    //     return(
+    //       <>
+    //       <span className="font-mono font-bold text-emerald-400">{val}</span>-{item.account_name}
+    //       </>
+    //     )
+    //   }
+    // },
+    // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
+    {
+      key: 'account_code',
+      header: 'Account Code',
+      width: '230px',
+      type: 'text',
+      sortable: true,
+      render: (val, item) => {
+        const text = val || item.account_name || '-';
+        return (
+          <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
+            {text} - {item.account_name}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'debit',
+      header: 'Debit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-emerald-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    {
+      key: 'credit',
+      header: 'Credit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-rose-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    // {
+    //   key: 'reference_type',
+    //   header: 'Origin Module',
+    //   width: '140px',
+    //   type: 'badge',
+    //   align: 'center',
+    //   sortable: true,
+    //   badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
+    // },
+    // { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
+    ...journalCustomFields.map((cf): ExcelColumn<any> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
+        }
+      };
+    })
+  ];
+  const generalJournalCols: ExcelColumn<any>[] = [
+
+    { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
+    {
+      key: 'subsidiary_account',
+      header: 'Member',
+      width: '200px',
+      type: 'text',
+      align: 'left',
+      sortable: true,
+      render: (val) => (
+        <span className="font-mono text-xs font-semibold text-white-400">
+          {val || '-'}
+        </span>
+      )
+    },
+    {
+      key: 'reference_id',
+      header: 'Journal Voucher',
+      width: '200px',
+      type: 'badge',
+      align: 'center',
+      sortable: true,
+      badgeColor: (val) => {
+        const v = String(val || '').toUpperCase();
+        if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+        if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+        return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
+      }
+    },
+
+
+    
+    // {
+    //   key: 'voucher_number',
+    //   header: 'CD',
+    //   width: '150px',
+    //   type: 'text',
+    //   sortable: true,
+    //   render: (val, item) => (
+    //     <span className="font-mono text-xs font-semibold text-white-400">
+    //       {item.reference_id || val || '-'}
+    //     </span>
+    //   )
+    // },
+    { key: 'voucher_desc', header: 'Particulars', width: '270px', type: 'text', sortable: true },
+    // {
+    //   key: 'account_code',
+    //   header: 'Account Code',
+    //   width: '250px',
+    //   type: 'text',
+    //   align: 'center',
+    //   sortable: true,
+    //   render: (val,item) => {
+    //     return(
+    //       <>
+    //       <span className="font-mono font-bold text-emerald-400">{val}</span>-{item.account_name}
+    //       </>
+    //     )
+    //   }
+    // },
+    // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
+    {
+      key: 'account_code',
+      header: 'Journal Entries',
+      width: '230px',
+      type: 'text',
+      sortable: true,
+      render: (val, item) => {
+        const text = val || item.account_name || '-';
+        return (
+          <span className="font-mono text-xs text-emerald-300 font-medium truncate block" title={text}>
+            {text} - {item.account_name}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'debit',
+      header: 'Debit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-emerald-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    {
+      key: 'credit',
+      header: 'Credit (₱)',
+      width: '140px',
+      type: 'currency',
+      align: 'right',
+      sortable: true,
+      render: (val) => Number(val) > 0 ? (
+        <span className="font-mono font-medium text-rose-400">
+          ₱{Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ) : <span className="text-slate-600">-</span>
+    },
+    // {
+    //   key: 'reference_type',
+    //   header: 'Origin Module',
+    //   width: '140px',
+    //   type: 'badge',
+    //   align: 'center',
+    //   sortable: true,
+    //   badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
+    // },
+    // { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
     ...journalCustomFields.map((cf): ExcelColumn<any> => {
       const key = cf.field_key || cf.field_name || '';
       const label = cf.label || cf.field_label || key;
@@ -999,6 +1483,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     // return
     setIsSubmittingJV(true);
     try {
+
       const payload = {
         posting_date: jvForm.posting_date,
         branch_id: jvForm.branch_id,
@@ -1317,7 +1802,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
                 <div className="sm:col-span-3">
                   <label className="text-xs text-slate-300 font-medium">
-                    Reference ID / Source Document # <span className="text-slate-500 font-normal">(e.g. Official Receipt #, Check #, Bank Ref #, Invoice #)</span>
+                    {voucherTypeToCreate} 
                   </label>
                   <input
                     type="text"
@@ -1663,7 +2148,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         />
       )}
 
-      {viewMode === 'reconciliation' && (
+      {/* {viewMode === 'reconciliation' && (
         <GLReconciliationView
           branches={branches}
           selectedBranch={selectedBranch}
@@ -1673,7 +2158,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           }}
           onNavigateToTab={(tab) => navigateToView(tab)}
         />
-      )}
+      )} */}
 
       {viewMode === 'general_ledger' && (
         <ExcelGridTable
@@ -1700,42 +2185,107 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           title="General Journal (GJ)"
           subtitle="Chronological book of original entry recording all adjusting entries, opening balances, non-cash transactions, and double-entry journal vouchers."
           exportFileName="general_journal_cda"
-          data={enrichedJournals}
+          data={flattenedLedgerLines}
           columns={generalJournalCols}
-          onRowClick={(item) => setViewingVoucher(item)}
-          onRowEdit={canEditJournals ? (item) => openEditModal(item) : undefined}
-          onRowDelete={canEditJournals ? deleteJournalEntry : undefined}
+          onRowClick={(row) => {
+            const parent = journals.find(j => j.id === row.journal_entry_id);
+            if (parent) setViewingVoucher(parent);
+          }}
+          onRowEdit={canEditJournals ? (row) => {
+            const parent = journals.find(j => j.id === row.journal_entry_id);
+            if (parent) openEditModal(parent);
+          } : undefined}
+          onRowDelete={canEditJournals ? (row) => {
+            const parent = journals.find(j => j.id === row.journal_entry_id);
+            if (parent) void deleteJournalEntry(parent);
+          } : undefined}
           defaultSortKey="posting_date"
           defaultSortDir="desc"
         />
       )}
 
       {viewMode === 'cash_receipt_journal' && (
-        <CashReceiptJournal
-          journals={journals}
-          branches={branches}
-          accounts={accounts}
-          customFields={journalCustomFields}
-          selectedBranch={selectedBranch}
-          onSelectBranch={handleBranchChange}
-          onNewReceipt={() => openCreateModal('OR')}
-          onViewVoucher={(item) => setViewingVoucher(item)}
-          onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
+        <ExcelGridTable
+          title="Cash Receipt Journal (CRJ)"
+          subtitle="Specialized cooperative book of original entry recording all cash, check, and digital collections, loan repayments, capital build-up, and fee income."
+          exportFileName="cash_receipt_journal_cda"
+          data={cashReceiptLedgerLines}
+          columns={cashReceiptCols}
+          defaultSortKey="posting_date"
+          defaultSortDir="desc"
+          onRowClick={(row) => {
+            const parent = journals.find(j => j.id === row.journal_entry_id);
+            if (parent) setViewingVoucher(parent);
+          }}
+          onRowEdit={canEditJournals ? (row) => {
+            const parent = journals.find(j => j.id === row.journal_entry_id);
+            if (parent) openEditModal(parent);
+          } : undefined}
         />
-      )}
+        //  <CashReceiptJournal
+        //     journals={journals}
+        //     branches={branches}
+        //     accounts={accounts}
+        //     customFields={journalCustomFields}
+        //     selectedBranch={selectedBranch}
+        //     onSelectBranch={handleBranchChange}
+        //     onNewReceipt={() => openCreateModal('OR')}
+        //     onViewVoucher={(item) => setViewingVoucher(item)}
+        //     onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
+        //   />
+        // )}
+       )}
+   
 
       {viewMode === 'cash_disbursement_journal' && (
-        <CashDisbursementJournal
-          journals={journals}
-          branches={branches}
-          accounts={accounts}
-          customFields={journalCustomFields}
-          selectedBranch={selectedBranch}
-          onSelectBranch={handleBranchChange}
-          onNewDisbursement={() => openCreateModal('CD')}
-          onViewVoucher={(item) => setViewingVoucher(item)}
-          onEditJournal={canEditJournals ? (item) => openEditModal(item) : undefined}
-        />
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <Calendar className="w-4 h-4 text-amber-400" />
+              <span>CDJ date:</span>
+              <input
+                type="date"
+                value={cdjDateFilter}
+                onChange={event => setCdjDateFilter(event.target.value)}
+                className="bg-slate-950 text-xs text-slate-200 px-3 py-1.5 rounded-xl border border-slate-800"
+              />
+              {cdjDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => setCdjDateFilter('')}
+                  className="text-[10px] text-slate-400 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+            </label>
+            <button
+              type="button"
+              onClick={() => openCreateModal('CD')}
+              className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Cash Disbursement (CDV)</span>
+            </button>
+          </div>
+          <ExcelGridTable
+            title="Cash Disbursement Journal (CDJ)"
+            subtitle="Specialized cooperative book of original entry recording all cash payouts, bank transfers, loan releases, member withdrawals, and vendor disbursements."
+            exportFileName="cash_disbursement_journal_cda"
+            data={cashDisbursementLedgerLines}
+            columns={cashDisbursementCols}
+            defaultSortKey="posting_date"
+            defaultSortDir="desc"
+            onRowClick={(row) => {
+              const parent = journals.find(j => j.id === row.journal_entry_id);
+              if (parent) setViewingVoucher(parent);
+            }}
+            onRowEdit={canEditJournals ? (row) => {
+              const parent = journals.find(j => j.id === row.journal_entry_id);
+              if (parent) openEditModal(parent);
+            } : undefined}
+          />
+        </div>
       )}
 
       {viewMode === 'voucher_cards' && (
@@ -1950,9 +2500,10 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           }}
         />
       )}
-      {viewMode === 'notes' &&(
+      {/* Notes Page */}
+      {/* {viewMode === 'notes' &&(
         <CustomReport accounts={accounts} branchId={selectedBranch} />
-      )}
+      )} */}
 
       {/* Journal Voucher Detail Modal (Displays Header, Lines, and Custom Fields) */}
       {viewingVoucher && (

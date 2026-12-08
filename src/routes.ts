@@ -44,7 +44,7 @@ const TAB_PATHS: Record<TabKey, string> = {
 
 const ACCOUNTING_PATHS: Record<AccountingTabKey, string> = {
   overview: '',
-  reconciliation: 'reconciliation',
+  // reconciliation: 'reconciliation',
   general_ledger: 'general-ledger',
   general_journal: 'general-journal',
   cash_receipt_journal: 'cash-receipt-journal',
@@ -53,7 +53,7 @@ const ACCOUNTING_PATHS: Record<AccountingTabKey, string> = {
   account_report: 'account-ledger',
   mappings: 'mappings',
   cash_banks: 'cash-banks',
-  notes: 'notes',
+  // notes: 'notes',
 };
 
 const CONFIG_SECTION_PATHS: Record<ConfigSection, string> = {

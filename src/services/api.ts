@@ -209,6 +209,9 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(newBranch)
   }),
+  //Accounting
+  getMemberSubsidiaryData: async (id:any) => fetchApi<{ success: boolean; data: any }>(`/get/member/subsidiary/${id}`),
+  getJournalSubsidiaryData: (id:any) => fetchApi<{ success: boolean; data: any }>(`/get/journal/subsidiary/${id}`),
   // Seeders
   LoadSeeders: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/database/seeder', { method: 'GET' });
