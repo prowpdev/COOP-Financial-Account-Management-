@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Core\AuditLogger;
 use App\Core\BranchScope;
 use InvalidArgumentException;
 use PDO;
@@ -47,13 +48,20 @@ abstract class TableModel
             throw new InvalidArgumentException('At least one column is required to insert a row.');
         }
 
-        $columns = array_map($this->quoteIdentifier(...), array_keys($data));
-        $placeholders = array_fill(0, count($columns), '?');
-        $stmt = $this->db->prepare(
-            'INSERT INTO `' . static::TABLE . '` (' . implode(', ', $columns) . ')'
-            . ' VALUES (' . implode(', ', $placeholders) . ')'
-        );
-        return $stmt->execute(array_values($data));
+        return $this->withAuditTransaction(function () use ($data): bool {
+            $columns = array_map($this->quoteIdentifier(...), array_keys($data));
+            $placeholders = array_fill(0, count($columns), '?');
+            $stmt = $this->db->prepare(
+                'INSERT INTO `' . static::TABLE . '` (' . implode(', ', $columns) . ')'
+                . ' VALUES (' . implode(', ', $placeholders) . ')'
+            );
+            $inserted = $stmt->execute(array_values($data));
+            if ($inserted) {
+                $this->recordModelEvent('CREATE', 'None', $data);
+            }
+
+            return $inserted;
+        });
     }
 
     public function updateBy(string $column, mixed $value, array $data): bool
@@ -71,10 +79,20 @@ abstract class TableModel
             . ' WHERE ' . $this->quoteIdentifier($column) . ' = ?';
         $params = [...array_values($data), $value];
 
-        [$query, $params] = $this->applyBranchScope($query, $params);
+        return $this->withAuditTransaction(function () use ($column, $value, $data, $query, $params): bool {
+            $existingRows = $this->findRowsForMutation($column, $value);
+            [$scopedQuery, $scopedParams] = $this->applyBranchScope($query, $params);
+            $stmt = $this->db->prepare($scopedQuery);
+            $updated = $stmt->execute($scopedParams);
 
-        $stmt = $this->db->prepare($query);
-        return $stmt->execute($params);
+            if ($updated && $stmt->rowCount() > 0) {
+                foreach ($existingRows as $existingRow) {
+                    $this->recordModelEvent('UPDATE', $existingRow, array_replace($existingRow, $data));
+                }
+            }
+
+            return $updated;
+        });
     }
 
     public function deleteBy(string $column, mixed $value): bool
@@ -82,10 +100,61 @@ abstract class TableModel
         $query = 'DELETE FROM `' . static::TABLE . '` WHERE ' . $this->quoteIdentifier($column) . ' = ?';
         $params = [$value];
 
-        [$query, $params] = $this->applyBranchScope($query, $params);
+        return $this->withAuditTransaction(function () use ($column, $value, $query, $params): bool {
+            $existingRows = $this->findRowsForMutation($column, $value);
+            [$scopedQuery, $scopedParams] = $this->applyBranchScope($query, $params);
+            $stmt = $this->db->prepare($scopedQuery);
+            $deleted = $stmt->execute($scopedParams);
 
+            if ($deleted && $stmt->rowCount() > 0) {
+                foreach ($existingRows as $existingRow) {
+                    $this->recordModelEvent('DELETE', $existingRow, 'None');
+                }
+            }
+
+            return $deleted;
+        });
+    }
+
+    private function findRowsForMutation(string $column, mixed $value): array
+    {
+        [$query, $params] = $this->applyBranchScope(
+            'SELECT * FROM `' . static::TABLE . '` WHERE ' . $this->quoteIdentifier($column) . ' = ?',
+            [$value]
+        );
         $stmt = $this->db->prepare($query);
-        return $stmt->execute($params);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function withAuditTransaction(callable $operation): mixed
+    {
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+
+        try {
+            $result = $operation();
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+            return $result;
+        } catch (\Throwable $exception) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function recordModelEvent(string $action, mixed $oldValue, mixed $newValue): void
+    {
+        if (static::TABLE === 'configuration_audit_trails') {
+            return;
+        }
+
+        (new AuditLogger($this->db))->recordModelEvent(static::TABLE, $action, $oldValue, $newValue);
     }
 
     private function applyBranchScope(string $query, array $params = []): array

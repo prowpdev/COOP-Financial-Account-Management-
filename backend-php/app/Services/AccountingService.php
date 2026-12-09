@@ -109,10 +109,10 @@ class AccountingService
         }
     }
 
-    private function registerJournalImportCustomFields(mixed $definitions, ?string $branchId = null): void
+    private function registerJournalImportCustomFields(mixed $definitions, ?string $branchId = null): array
     {
         if (!is_array($definitions) || $definitions === []) {
-            return;
+            return [];
         }
 
         $columns = [];
@@ -128,13 +128,14 @@ class AccountingService
             throw new \RuntimeException('Journal custom fields cannot be registered: required custom_fields columns are missing.');
         }
 
-        $existingStmt = $this->db->prepare("SELECT id FROM custom_fields WHERE entity_type = 'Journals' AND field_key = ? LIMIT 1");
+        $existingStmt = $this->db->prepare("SELECT id FROM custom_fields WHERE LOWER(REPLACE(entity_type, '_', '')) IN ('journals', 'journalentry', 'journal') AND LOWER(field_key) = ? LIMIT 1");
         $insertSql = 'INSERT INTO custom_fields (' . implode(', ', array_map(
             static fn(string $column): string => '`' . $column . '`',
             $insertColumns
         )) . ') VALUES (' . implode(', ', array_fill(0, count($insertColumns), '?')) . ')';
         $insertStmt = $this->db->prepare($insertSql);
         $validTypes = ['Text', 'Number', 'Date', 'Currency', 'Checkbox', 'Phone', 'Email'];
+        $createdFields = [];
 
         foreach ($definitions as $definition) {
             if (!is_array($definition)) {
@@ -142,11 +143,11 @@ class AccountingService
             }
             $fieldKey = trim((string)($definition['field_name'] ?? $definition['field_key'] ?? ''));
             $fieldKey = trim((string)preg_replace('/[^a-z0-9_]+/i', '_', strtolower($fieldKey)), '_');
-            $label = trim((string)($definition['field_label'] ?? $definition['label'] ?? $fieldKey));
+            $label = trim((string)($definition['field_label'] ?? $definition['label'] ?? ucwords(str_replace('_', ' ', $fieldKey))));
             if ($fieldKey === '' || $label === '') {
                 continue;
             }
-            $existingStmt->execute([$fieldKey]);
+            $existingStmt->execute([strtolower($fieldKey)]);
             if ($existingStmt->fetch(PDO::FETCH_ASSOC)) {
                 continue;
             }
@@ -168,7 +169,14 @@ class AccountingService
                 'display_order' => 0,
             ];
             $insertStmt->execute(array_map(static fn(string $column): mixed => $record[$column], $insertColumns));
+            $createdFields[] = $record + [
+                'entity' => 'JournalEntry',
+                'field_name' => $fieldKey,
+                'field_label' => $label,
+            ];
         }
+
+        return $createdFields;
     }
 
     /**
@@ -1248,6 +1256,79 @@ class AccountingService
     /**
      * Permanently delete a journal entry and all of its lines.
      */
+    public function batchDeleteJournalEntry(string $id, ?string $branchId = null, ?string $performedBy = null): array
+    {
+        try {
+            $sql = "
+                SELECT *
+                FROM journal_entries
+                WHERE (id = :id OR voucher_number = :voucher_number)
+            ";
+            $params = ['id' => $id, 'voucher_number' => $id];
+            BranchScope::appendCondition($sql, $params, 'branch_id', $branchId);
+            $stmt = $this->db->prepare($sql . ' LIMIT 1 FOR UPDATE');
+            $stmt->execute($params);
+            $entry = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$entry) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            if (strtolower((string)($entry['status'] ?? '')) === 'reversed') {
+                throw new \RuntimeException('Reversed journal entries cannot be deleted.');
+            }
+
+            if (!empty($entry['period_id'])) {
+                $periodStmt = $this->db->prepare('SELECT name, status FROM accounting_periods WHERE id = ? LIMIT 1');
+                $periodStmt->execute([$entry['period_id']]);
+                $period = $periodStmt->fetch(PDO::FETCH_ASSOC);
+                if ($period && strcasecmp((string)$period['status'], 'Closed') === 0) {
+                    throw new \RuntimeException(
+                        sprintf('Accounting period "%s" is closed. Journal entries in closed periods cannot be deleted.', $period['name'])
+                    );
+                }
+            }
+
+            $lineStmt = $this->db->prepare("
+                SELECT account_id, debit, credit, subsidiary_type, subsidiary_id
+                FROM journal_lines
+                WHERE journal_entry_id = ?
+            ");
+            $lineStmt->execute([$entry['id']]);
+            $lines = $lineStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $deleteLines = $this->db->prepare('DELETE FROM journal_lines WHERE journal_entry_id = ?');
+            $deleteLines->execute([$entry['id']]);
+            $deleteEntry = $this->db->prepare('DELETE FROM journal_entries WHERE id = ?');
+            $deleteEntry->execute([$entry['id']]);
+            if ($deleteEntry->rowCount() === 0) {
+                throw new \RuntimeException('Journal entry not found.');
+            }
+
+            $this->audit->recordAuditTrail(
+                'journal_entries',
+                ['entry' => $entry, 'lines' => $lines],
+                'None',
+                $performedBy ?: 'Administrator',
+                'Journal entry permanently deleted',
+                'DELETE'
+            );
+
+            return [
+                'id' => $entry['id'],
+                'voucher_number' => $entry['voucher_number'],
+                'deleted_lines' => count($lines)
+            ];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+    /**
+     * Permanently delete a journal entry and all of its lines.
+     */
     public function deleteJournalEntry(string $id, ?string $branchId = null, ?string $performedBy = null): array
     {
         $this->db->beginTransaction();
@@ -2233,10 +2314,13 @@ public function deleteAccountingPeriod(string $id): bool
         $errors = [];
         $skipped = 0;
 
-        $customFieldDefinitions = $data['custom_field_definitions'] ?? [];
-        $needsCustomFieldStorage = is_array($customFieldDefinitions) && $customFieldDefinitions !== [];
+        $customFieldDefinitions = is_array($data['custom_field_definitions'] ?? null) ? $data['custom_field_definitions'] : [];
+        $needsCustomFieldStorage = $customFieldDefinitions !== [];
         foreach ($rawEntries as $rawEntry) {
-            if (is_array($rawEntry) && $this->sanitizeCustomFieldValues($rawEntry['custom_field_values'] ?? []) !== []) {
+            if (!is_array($rawEntry)) {
+                continue;
+            }
+            if ($this->sanitizeCustomFieldValues($rawEntry['custom_field_values'] ?? []) !== [] || trim((string)($rawEntry['received_from'] ?? '')) !== '') {
                 $needsCustomFieldStorage = true;
                 break;
             }
@@ -2249,7 +2333,7 @@ public function deleteAccountingPeriod(string $id): bool
             }
             $jeCols['custom_field_values'] = true;
         }
-        if (is_array($customFieldDefinitions) && $customFieldDefinitions !== []) {
+        if ($needsCustomFieldStorage) {
             $this->ensureJournalCustomFieldEnumValues();
         }
         $this->db->beginTransaction();
@@ -2377,7 +2461,9 @@ public function deleteAccountingPeriod(string $id): bool
                 $branchId = (string)($branch['id'] ?? 'branch_tar');
                 $branchCode = (string)($branch['code'] ?? 'MAIN');
 
-                $vTypeRaw = strtoupper(trim((string)($item['voucher_type'] ?? 'JV')));
+                $jvNumberInput = trim((string)($item['jv_number'] ?? ''));
+                $orNumberInput = trim((string)($item['or_number'] ?? ''));
+                $vTypeRaw = strtoupper(trim((string)($item['voucher_type'] ?? ($orNumberInput !== '' && $jvNumberInput === '' ? 'OR' : 'JV'))));
                 if (in_array($vTypeRaw, ['CD', 'CDJ', 'CDV'], true)) {
                     $voucherPrefix = 'CD';
                     $defaultRefType = 'CASH_DISBURSEMENT';
@@ -2389,7 +2475,7 @@ public function deleteAccountingPeriod(string $id): bool
                     $defaultRefType = 'JOURNAL_IMPORT';
                 }
 
-                $voucherNo = trim((string)($item['voucher_number'] ?? ''));
+                $voucherNo = trim((string)($item['voucher_number'] ?? ($jvNumberInput !== '' ? $jvNumberInput : $orNumberInput)));
                 if ($voucherNo !== '') {
                     if (isset($existingVoucherSet[strtoupper($voucherNo)])) {
                         $errors[] = "{$label}: Voucher number \"{$voucherNo}\" already exists (skipped duplicate).";
@@ -2400,6 +2486,12 @@ public function deleteAccountingPeriod(string $id): bool
                     $voucherNo = "{$voucherPrefix}-{$branchCode}-" . date('Ymd', strtotime($postingDate)) . '-' . str_pad((string)($idx + 1), 4, '0', STR_PAD_LEFT) . '-' . strtoupper(bin2hex(random_bytes(2)));
                 }
                 $existingVoucherSet[strtoupper($voucherNo)] = true;
+
+                $customFieldValues = $this->sanitizeCustomFieldValues($item['custom_field_values'] ?? []);
+                $receivedFromText = trim((string)($item['received_from'] ?? $customFieldValues['received_from'] ?? ''));
+                if ($receivedFromText !== '' && !isset($customFieldValues['received_from'])) {
+                    $customFieldValues['received_from'] = $receivedFromText;
+                }
 
                 $resolvedMemberId = !empty($item['member_id']) ? trim((string)$item['member_id']) : null;
                 $resolvedMemberName = null;
@@ -2420,7 +2512,9 @@ public function deleteAccountingPeriod(string $id): bool
                 }
 
                 $refType = !empty($item['reference_type']) ? trim((string)$item['reference_type']) : $defaultRefType;
-                $refId = !empty($item['reference_id']) ? trim((string)$item['reference_id']) : $voucherNo;
+                $refId = !empty($item['reference_id'])
+                    ? trim((string)$item['reference_id'])
+                    : ($orNumberInput !== '' ? $orNumberInput : $voucherNo);
                 $periodId = $targetPeriod['id'] ?? 'period_current';
                 $jvId = 'jv_imp_' . bin2hex(random_bytes(6));
 
@@ -2447,7 +2541,6 @@ public function deleteAccountingPeriod(string $id): bool
                 if (isset($jeCols['member_id'])) {
                     $cols['member_id'] = $resolvedMemberId;
                 }
-                $customFieldValues = $this->sanitizeCustomFieldValues($item['custom_field_values'] ?? []);
                 if ($hasJournalCustomFieldColumn) {
                     $cols['custom_field_values'] = json_encode(
                         $customFieldValues,
@@ -2548,7 +2641,8 @@ public function deleteAccountingPeriod(string $id): bool
                     }
                 }
 
-                $cols['member_name'] = $resolvedMemberName;
+            $cols['member_name'] = $resolvedMemberName;
+                $cols['_raw_custom_values'] = $customFieldValues;
                 $cols['lines'] = $insertedLines;
                 $createdEntries[] = $cols;
             }
@@ -2558,13 +2652,39 @@ public function deleteAccountingPeriod(string $id): bool
                 throw new \InvalidArgumentException($errors[0] ?? 'No valid balanced journal entries could be imported.');
             }
 
+            $allDefinitions = is_array($customFieldDefinitions) ? $customFieldDefinitions : [];
+            $knownDefKeys = [];
+            foreach ($allDefinitions as $def) {
+                if (!is_array($def)) continue;
+                $k = trim((string)preg_replace('/[^a-z0-9_]+/i', '_', strtolower((string)($def['field_name'] ?? $def['field_key'] ?? ''))), '_');
+                if ($k !== '') $knownDefKeys[$k] = true;
+            }
+            $ignoredKeys = ['voucher_number', 'voucher_type', 'posting_date', 'date_of_transaction', 'branch_id', 'description', 'particulars', 'member_id', 'reference_id', 'reference_type', 'account_code', 'debit', 'credit', 'subsidiary_id', 'subsidiary_type', 'custom_field_values'];
+            foreach ($createdEntries as &$entryRow) {
+                $rowCf = $entryRow['_raw_custom_values'] ?? [];
+                unset($entryRow['_raw_custom_values']);
+                if (!is_array($rowCf)) continue;
+                foreach ($rowCf as $rawKey => $rawVal) {
+                    if (str_starts_with((string)$rawKey, '__')) continue;
+                    $normKey = trim((string)preg_replace('/[^a-z0-9_]+/i', '_', strtolower((string)$rawKey)), '_');
+                    if ($normKey === '' || isset($knownDefKeys[$normKey]) || in_array($normKey, $ignoredKeys, true)) continue;
+                    $knownDefKeys[$normKey] = true;
+                    $allDefinitions[] = [
+                        'field_name'  => $normKey,
+                        'field_label' => ucwords(str_replace('_', ' ', $normKey)),
+                        'field_type'  => is_numeric(str_replace(',', '', (string)$rawVal)) ? 'Number' : 'Text',
+                    ];
+                }
+            }
+            unset($entryRow);
+
             $firstBranchId = isset($createdEntries[0]['branch_id']) ? (string)$createdEntries[0]['branch_id'] : null;
-            $this->registerJournalImportCustomFields($customFieldDefinitions, $firstBranchId);
+            $newlyCreatedCustomFields = $this->registerJournalImportCustomFields($allDefinitions, $firstBranchId);
 
             $this->audit->recordAuditTrail(
                 'journal_entries',
                 ['count' => 0],
-                ['imported' => count($createdEntries), 'skipped' => $skipped],
+                ['imported' => count($createdEntries), 'skipped' => $skipped, 'new_custom_fields' => count($newlyCreatedCustomFields)],
                 $actorName,
                 'Batch imported ' . count($createdEntries) . ' journal voucher(s)',
                 'TRANSACTION'
@@ -2573,17 +2693,22 @@ public function deleteAccountingPeriod(string $id): bool
             $this->db->commit();
 
             $msg = 'Successfully imported ' . count($createdEntries) . ' balanced journal voucher(s).';
+            if (count($newlyCreatedCustomFields) > 0) {
+                $msg .= ' Auto-created ' . count($newlyCreatedCustomFields) . ' journal custom field(s).';
+            }
             if ($skipped > 0) {
                 $msg .= " ({$skipped} skipped)";
             }
 
             return [
-                'count'    => count($createdEntries),
-                'inserted' => count($createdEntries),
-                'skipped'  => $skipped,
-                'errors'   => $errors,
-                'data'     => $createdEntries,
-                'message'  => $msg,
+                'count'                   => count($createdEntries),
+                'inserted'                => count($createdEntries),
+                'skipped'                 => $skipped,
+                'errors'                  => $errors,
+                'new_custom_fields'       => $newlyCreatedCustomFields,
+                'new_custom_fields_count' => count($newlyCreatedCustomFields),
+                'data'                    => $createdEntries,
+                'message'                 => $msg,
             ];
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {

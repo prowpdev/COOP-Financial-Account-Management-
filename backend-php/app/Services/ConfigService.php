@@ -264,7 +264,33 @@ class ConfigService
 
     public function getAuditTrails() : array 
     {
-        return $this->fetchAll('configuration_audit_trails'); 
+        // return $this->fetchAll('configuration_audit_trails'); 
+        return $this->fetchAllWithOperator('configuration_audit_trails'); 
+    }
+    public function fetchAllWithOperator(string $table): array
+    {
+        try {
+            $branchId = $this->currentBranchId();
+
+            $sql = "SELECT cf.*, u.username as changed_by
+                    FROM `{$table}` cf
+                    LEFT JOIN `users` u ON cf.changed_by = u.id";
+
+            $params = [];
+
+            if ($branchId !== null && $this->tableHasBranchId($table)) {
+                $sql .= ' WHERE cf.branch_id = :branch_id';
+                $params[':branch_id'] = $branchId;
+            }
+
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($params);
+
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        } catch (\PDOException $e) {
+            return [];
+        }
     }
 
 

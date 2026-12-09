@@ -99,6 +99,27 @@ class AuditLogger
         return $id;
     }
 
+    public function recordModelEvent(
+        string $table,
+        string $action,
+        mixed $oldValue,
+        mixed $newValue
+    ): string {
+        $action = strtoupper($action);
+        if (!in_array($action, ['CREATE', 'UPDATE', 'DELETE'], true)) {
+            throw new \InvalidArgumentException('Invalid model audit action.');
+        }
+
+        return $this->recordAuditTrail(
+            $table,
+            $this->redactSensitiveValues($oldValue),
+            $this->redactSensitiveValues($newValue),
+            'System',
+            ucfirst(strtolower($action)) . " {$table} record",
+            $action
+        );
+    }
+
 
     /**
      * Convert audit values to a storable string.
@@ -123,5 +144,23 @@ class AuditLogger
         }
 
         return (string) $value;
+    }
+
+    private function redactSensitiveValues(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $redacted = [];
+        foreach ($value as $key => $item) {
+            if (is_string($key) && preg_match('/password|token|secret|credential|private.?key|api.?key/i', $key) === 1) {
+                $redacted[$key] = '[REDACTED]';
+                continue;
+            }
+            $redacted[$key] = $this->redactSensitiveValues($item);
+        }
+
+        return $redacted;
     }
 }

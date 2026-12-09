@@ -63,4 +63,36 @@ class ConfigController extends BaseController
     }
 
     public function auditLogs(): array{$this->success($this->config->getAuditTrails());}
+
+    /**
+     * Branches Crud
+     */
+    public function branches(): never
+    {
+        $this->success($this->config->getBranches());
+    }
+
+    public function storeBranch(): never
+    {
+        $input = $this->getRequestBody();
+        if (empty($input['code']) || empty($input['name'])) {
+            $this->error('Branch code and name are required.', 422);
+        }
+
+        $this->success($this->config->saveBranch($input), 'Branch saved successfully.', 201);
+    }
+
+    public function updateBranch(string $id): never
+    {
+        $input = $this->getRequestBody();
+        $input['id'] = $id;
+
+        $this->success($this->config->saveBranch($input), 'Branch updated successfully.');
+    }
+
+    public function destroyBranch(string $id): never
+    {
+        $this->config->deleteBranch($id);
+        $this->success(null, 'Branch deleted successfully.');
+    }
 }

@@ -63,30 +63,15 @@ class CooperativeModel extends TableModel
         $id = 'coop_' . bin2hex(random_bytes(6));
         $now = date('Y-m-d H:i:s');
 
-        $columns = array_keys($data);
-        $columns[] = 'id';
-        $columns[] = 'created_at';
-        $columns[] = 'updated_at';
-
-        $placeholders = array_map(
-            static fn (string $column): string => ':' . $column,
-            $columns
-        );
-
-        $sql = sprintf(
-            'INSERT INTO cooperatives (%s) VALUES (%s)',
-            implode(', ', $columns),
-            implode(', ', $placeholders)
-        );
-
         $params = $data;
         $params['id'] = $id;
         $params['created_at'] = $now;
         $params['updated_at'] = $now;
         // $params['status'] = 0;
 
-        $stmt = $this->connection->prepare($sql);
-        $stmt->execute($params);
+        if (!$this->insert($params)) {
+            throw new \RuntimeException('Failed to create cooperative.');
+        }
 
         return $this->find($id) ?? [];
     }
@@ -108,36 +93,17 @@ class CooperativeModel extends TableModel
             return $this->find($id);
         }
 
-        $sets = [];
-
-        foreach (array_keys($data) as $field) {
-            $sets[] = "{$field} = :{$field}";
-        }
-
-        $sets[] = 'updated_at = :updated_at';
-
-        $sql = sprintf(
-            'UPDATE cooperatives SET %s WHERE id = :id',
-            implode(', ', $sets)
-        );
-
         $data['updated_at'] = date('Y-m-d H:i:s');
-        $data['id'] = $id;
-
-        $stmt = $this->connection->prepare($sql);
-        $stmt->execute($data);
+        if (!$this->updateBy('id', $id, $data)) {
+            throw new \RuntimeException('Failed to update cooperative.');
+        }
 
         return $this->find($id);
     }
 
     public function delete(string $id): bool
     {
-        $stmt = $this->connection->prepare(
-            'DELETE FROM cooperatives WHERE id = :id'
-        );
-        $stmt->execute(['id' => $id]);
-
-        return $stmt->rowCount() > 0;
+        return $this->deleteBy('id', $id);
     }
 
     private function onlyAllowedFields(array $data): array

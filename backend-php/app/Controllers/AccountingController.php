@@ -532,10 +532,50 @@ class AccountingController extends BaseController
         }
     }
     /**
+     * Batch Deleting Data
+     * DELETE /api/accounting/journals/
+     */
+    public function batchDeleteJournal(): void
+    {
+    $journalEntryIds = $this->getRequestBody();
+
+    if (!is_array($journalEntryIds) || empty($journalEntryIds)) {
+        $this->error('No journal entries selected.', 400);
+        return;
+    }
+
+    try {
+        $this->db->beginTransaction();
+        $user = $this->getCurrentUser();
+        $performedBy = (string)($user['full_name'] ?? $user['username'] ?? 'Administrator');
+
+        foreach ($journalEntryIds as $id) {
+            if (!is_string($id) || trim($id) === '') {
+                throw new \InvalidArgumentException('Invalid journal entry ID.');
+            }
+            $this->accounting->batchDeleteJournalEntry($id, $this->getCurrentUserBranchId(), $performedBy);
+        }
+
+        $this->db->commit();
+
+        $this->success($journalEntryIds,'Journal entries deleted successfully.'); 
+        
+
+    } catch (\Throwable $th) {
+
+        if ($this->db->inTransaction()) {
+            $this->db->rollBack();
+        }
+
+        $this->error('Failed to delete journal entries.', 500);
+    }
+    }
+    /**
      * DELETE /api/accounting/journals/:id
      */
     public function deleteJournal(string $id): never
     {
+  
         $user = $this->getCurrentUser();
         $claims = $this->authClaims ?? [];
 
