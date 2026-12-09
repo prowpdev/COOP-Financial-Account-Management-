@@ -441,6 +441,9 @@ export interface ConfigurationAuditTrail {
   old_value: string;
   new_value: string;
   changed_by: string;
+  operator_name?: string;
+  member_name?: string;
+  operator_type?: 'staff' | 'member' | 'system';
   created_at: string;
   reason: string;
 }

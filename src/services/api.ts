@@ -1042,6 +1042,11 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; message: string }>(`/accounting/journals/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     }),
+  deleteJournalEntries: async (data: any) =>
+    fetchApi<{ success: boolean; message: string }>(`/accounting/journals`, {
+      method: 'DELETE',
+      body: JSON.stringify(data)
+    }),
   importJournalsCsv: (params: {
     entries: any[];
     custom_field_definitions?: Array<{ field_name: string; field_label: string; field_type?: string }>;
@@ -1261,6 +1266,20 @@ getLoanApplications: async (params?: {
     fetchApi<{ success: boolean; data: any }>(`/dashboard/stats${branch_id ? `?branch_id=${branch_id}` : ''}`),
   getCooperativeData: (coopId?: string) =>
     fetchApi<{ success: boolean; data: any }>(`/coop/${coopId}`),
+  updateCooperative: (coopId: string, data: {
+    name: string;
+    cda_registration_no: string;
+    tax_identification_no: string;
+    address: string;
+    contact_phone: string;
+    contact_email: string;
+    fiscal_year_start: string;
+    base_currency: string;
+  }) =>
+    fetchApi<{ success: boolean; data: any; message?: string }>(`/config/coop/update/${encodeURIComponent(coopId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
   // Config Entity Direct Getters
   getCoopProfile: async () => {
     const res = await fetchApi<{ success: boolean; data: any }>('/config/all');

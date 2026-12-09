@@ -91,7 +91,8 @@ export const AuditReportPrintModal: React.FC<AuditReportPrintModalProps> = ({
       else if (cat === 'System Config') configOps++;
       else otherOps++;
 
-      if (l.changed_by) operatorSet.add(l.changed_by);
+      const operatorName = l.operator_name || l.member_name || l.changed_by;
+      if (operatorName) operatorSet.add(operatorName);
     });
 
     const dates = logs
@@ -705,7 +706,7 @@ export const AuditReportPrintModal: React.FC<AuditReportPrintModalProps> = ({
                               <div className="text-[9px] text-slate-500 font-mono">ID: {log.id}</div>
                             </td>
                             <td className="py-2 px-3 text-slate-800 whitespace-nowrap font-medium border-r border-slate-200">
-                              {log.changed_by || 'System'}
+                              {log.operator_name || log.member_name || log.changed_by || 'System'}
                             </td>
                             <td className="py-2 px-3 text-[10px] font-mono border-r border-slate-200">
                               <div className="flex items-center space-x-1">

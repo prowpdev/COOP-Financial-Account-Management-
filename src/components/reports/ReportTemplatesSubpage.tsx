@@ -491,7 +491,8 @@ export const ReportTemplatesSubpage: React.FC<ReportTemplatesSubpageProps> = ({ 
       key: 'selected',
       header: 'Select',
       accessor: template => selectedTemplateIds.includes(template.id),
-      render: (selected, template) => (
+      render: (selected, template) => {
+        return(
         <input
           type="checkbox"
           checked={Boolean(selected)}
@@ -500,7 +501,9 @@ export const ReportTemplatesSubpage: React.FC<ReportTemplatesSubpageProps> = ({ 
           aria-label={`Select ${template.field_label || 'untitled template'} for merge`}
           className="accent-emerald-500"
         />
-      ),
+
+        )
+      },
       width: '70px',
       align: 'center',
       sortable: false

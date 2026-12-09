@@ -78,6 +78,11 @@ class CooperativeController extends BaseController
      */
     public function update(string $id): never
     {
+        $user = $this->getCurrentUser();
+        if (!$user || empty($user['cooperative_id']) || (string) $user['cooperative_id'] !== $id) {
+            $this->error('You can only update your assigned cooperative.', 403);
+        }
+
         $input = $this->addTransactionContext(
             $this->getRequestBody()
         );

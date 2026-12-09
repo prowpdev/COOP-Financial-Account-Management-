@@ -39,6 +39,52 @@ interface UserProfileViewProps {
   onNavigateTab?: (tab: any) => void;
 }
 
+type CooperativeRecord = {
+  id?: string;
+  name?: string;
+  cda_registration_no?: string;
+  registration_no?: string;
+  tax_identification_no?: string;
+  tax_identification_number?: string;
+  tax_id?: string;
+  address?: string;
+  contact_phone?: string;
+  phone?: string;
+  contact_email?: string;
+  email?: string;
+  fiscal_year_start?: string;
+  base_currency?: string;
+  currency?: string;
+};
+
+type CooperativeFormData = {
+  name: string;
+  cda_registration_no: string;
+  tax_identification_no: string;
+  address: string;
+  contact_phone: string;
+  contact_email: string;
+  fiscal_year_start: string;
+  base_currency: string;
+};
+
+const createCooperativeFormData = (
+  record: CooperativeRecord | undefined,
+  user: User,
+  profile?: CoopProfile
+): CooperativeFormData => ({
+  name: record?.name || user.cooperative_name || profile?.name || '',
+  cda_registration_no:
+    record?.cda_registration_no || record?.registration_no || user.cooperative_registration_no || profile?.registration_no || '',
+  tax_identification_no:
+    record?.tax_identification_no || record?.tax_identification_number || record?.tax_id || user.cooperative_tax_id || profile?.tax_id || '',
+  address: record?.address || user.cooperative_address || profile?.address || '',
+  contact_phone: record?.contact_phone || record?.phone || user.cooperative_phone || profile?.contact_phone || profile?.phone || '',
+  contact_email: record?.contact_email || record?.email || user.cooperative_email || profile?.contact_email || profile?.email || '',
+  fiscal_year_start: record?.fiscal_year_start || '01-01',
+  base_currency: record?.base_currency || record?.currency || profile?.currency_code || profile?.currency || 'PHP'
+});
+
 export const UserProfileView: React.FC<UserProfileViewProps> = ({
   currentUser,
   branches,
@@ -50,6 +96,14 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [cooperativeRecord, setCooperativeRecord] = useState<CooperativeRecord>();
+  const [cooperativeFormData, setCooperativeFormData] = useState<CooperativeFormData>(
+    () => createCooperativeFormData(undefined, currentUser, cooperative)
+  );
+  const [isEditingCooperative, setIsEditingCooperative] = useState(false);
+  const [isLoadingCooperative, setIsLoadingCooperative] = useState(false);
+  const [isSavingCooperative, setIsSavingCooperative] = useState(false);
+  const [cooperativeFeedback, setCooperativeFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -76,7 +130,35 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   // Synchronize when currentUser changes or initial mount
   useEffect(() => {
     loadProfile();
-  }, [currentUser.id]);
+    loadCooperative();
+  }, [currentUser.id, currentUser.cooperative_id]);
+
+  const loadCooperative = async () => {
+    setIsLoadingCooperative(true);
+    setCooperativeFeedback(null);
+    try {
+      if (!currentUser.cooperative_id) {
+        throw new Error('Your account is not assigned to a cooperative.');
+      }
+
+      const res = await api.getCooperativeData(currentUser.cooperative_id);
+      if (!res.success || !res.data) {
+        throw new Error('Unable to load your cooperative details.');
+      }
+
+      const record = res.data as CooperativeRecord;
+      setCooperativeRecord(record);
+      setCooperativeFormData(createCooperativeFormData(record, currentUser, cooperative));
+    } catch (err: any) {
+      setCooperativeFormData(createCooperativeFormData(undefined, currentUser, cooperative));
+      setCooperativeFeedback({
+        type: 'error',
+        message: err.message || 'Unable to load your cooperative details.'
+      });
+    } finally {
+      setIsLoadingCooperative(false);
+    }
+  };
 
   const loadProfile = async () => {
     setIsLoading(true);
@@ -146,6 +228,65 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setIsEditing(false);
     setIsChangingPassword(false);
     setFeedback(null);
+  };
+
+  const handleCooperativeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name, value } = e.target;
+    setCooperativeFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const handleCancelCooperativeEdit = () => {
+    setCooperativeFormData(createCooperativeFormData(cooperativeRecord, currentUser, cooperative));
+    setIsEditingCooperative(false);
+    setCooperativeFeedback(null);
+  };
+
+  const handleSaveCooperative = async () => {
+    setCooperativeFeedback(null);
+    if (!currentUser.cooperative_id) {
+      setCooperativeFeedback({ type: 'error', message: 'Your account is not assigned to a cooperative.' });
+      return;
+    }
+    if (!cooperativeFormData.name.trim()) {
+      setCooperativeFeedback({ type: 'error', message: 'Cooperative name is required.' });
+      return;
+    }
+    if (cooperativeFormData.contact_email && !cooperativeFormData.contact_email.includes('@')) {
+      setCooperativeFeedback({ type: 'error', message: 'Please enter a valid cooperative email address.' });
+      return;
+    }
+
+    setIsSavingCooperative(true);
+    try {
+      const res = await api.updateCooperative(currentUser.cooperative_id, {
+        ...cooperativeFormData,
+        name: cooperativeFormData.name.trim(),
+        cda_registration_no: cooperativeFormData.cda_registration_no.trim(),
+        tax_identification_no: cooperativeFormData.tax_identification_no.trim(),
+        address: cooperativeFormData.address.trim(),
+        contact_phone: cooperativeFormData.contact_phone.trim(),
+        contact_email: cooperativeFormData.contact_email.trim(),
+        fiscal_year_start: cooperativeFormData.fiscal_year_start.trim(),
+        base_currency: cooperativeFormData.base_currency.trim()
+      });
+
+      if (!res.success || !res.data) {
+        throw new Error(res.message || 'Failed to update cooperative details.');
+      }
+
+      const record = res.data as CooperativeRecord;
+      setCooperativeRecord(record);
+      setCooperativeFormData(createCooperativeFormData(record, currentUser, cooperative));
+      setIsEditingCooperative(false);
+      setCooperativeFeedback({ type: 'success', message: 'Cooperative details updated successfully.' });
+    } catch (err: any) {
+      setCooperativeFeedback({
+        type: 'error',
+        message: err.message || 'An error occurred while saving cooperative details.'
+      });
+    } finally {
+      setIsSavingCooperative(false);
+    }
   };
 
   const handleSaveChanges = async (e: React.FormEvent) => {
@@ -246,14 +387,14 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
 
   // Organization cooperative data
   const coopData = {
-    name: userProfile.cooperative_name || cooperative?.name || 'Multipurpose Cooperative System',
-    registration_no: userProfile.cooperative_registration_no || cooperative?.registration_no || 'CDA-REG-9502-100234',
-    tax_id: userProfile.cooperative_tax_id || '005-891-234-000',
-    address: userProfile.cooperative_address || cooperative?.address || 'Poblacion Plaza, Tarlac City, Philippines',
-    phone: userProfile.cooperative_phone || cooperative?.contact_phone || '+63 (045) 982-1200',
-    email: userProfile.cooperative_email || cooperative?.contact_email || 'admin@mayapcare.coop',
-    currency: userProfile.cooperative_currency || cooperative?.currency_code || 'PHP (₱)',
-    fiscal_year: userProfile.cooperative_fiscal_year || 'Calendar Year (Jan 01 - Dec 31)'
+    name: cooperativeFormData.name || 'Cooperative details unavailable',
+    registration_no: cooperativeFormData.cda_registration_no || 'Not specified',
+    tax_id: cooperativeFormData.tax_identification_no || 'Not specified',
+    address: cooperativeFormData.address || 'Not specified',
+    phone: cooperativeFormData.contact_phone || 'Not specified',
+    email: cooperativeFormData.contact_email || 'Not specified',
+    currency: cooperativeFormData.base_currency || 'PHP',
+    fiscal_year: cooperativeFormData.fiscal_year_start || '01-01'
   };
 
   // Check unsaved changes
@@ -366,12 +507,15 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={loadProfile}
-              disabled={isLoading || isSaving}
-              title="Refresh profile details from backend"
+              onClick={() => {
+                loadProfile();
+                loadCooperative();
+              }}
+              disabled={isLoading || isSaving || isLoadingCooperative || isSavingCooperative}
+              title="Refresh profile and cooperative details from backend"
               className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isLoading || isLoadingCooperative ? 'animate-spin text-emerald-400' : ''}`} />
             </button>
 
             {!isEditing ? (
@@ -467,48 +611,173 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   <p className="text-xs text-slate-400">Apex Entity & Institutional Registry</p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
-                Assigned Entity
-              </span>
+              {!isEditingCooperative ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCooperativeFormData(createCooperativeFormData(cooperativeRecord, currentUser, cooperative));
+                    setIsEditingCooperative(true);
+                    setCooperativeFeedback(null);
+                  }}
+                  disabled={!currentUser.cooperative_id || isLoadingCooperative || isSavingCooperative}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 hover:bg-emerald-500/20 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  Edit Cooperative
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelCooperativeEdit}
+                    disabled={isSavingCooperative}
+                    className="px-2.5 py-1.5 rounded-lg text-[10px] font-semibold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCooperative}
+                    disabled={isSavingCooperative}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <Save className={`w-3 h-3 ${isSavingCooperative ? 'animate-spin' : ''}`} />
+                    {isSavingCooperative ? 'Saving' : 'Save'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="space-y-3 text-xs">
               <div className="bg-slate-950/70 p-3.5 rounded-2xl border border-slate-800/80 space-y-1">
                 <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                  Official Cooperative Name
+                  Official Cooperative Name <span className="text-rose-400">*</span>
                 </div>
-                <div className="text-sm font-bold text-emerald-300">{coopData.name}</div>
+                {isEditingCooperative ? (
+                  <input
+                    name="name"
+                    value={cooperativeFormData.name}
+                    onChange={handleCooperativeInputChange}
+                    required
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-bold text-white focus:outline-none focus:border-emerald-500"
+                  />
+                ) : (
+                  <div className="text-sm font-bold text-emerald-300">{coopData.name}</div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
                   <span className="text-[11px] text-slate-400 block mb-0.5">CDA Registration No.</span>
-                  <span className="font-mono font-medium text-slate-200">{coopData.registration_no}</span>
+                  {isEditingCooperative ? (
+                    <input
+                      name="cda_registration_no"
+                      value={cooperativeFormData.cda_registration_no}
+                      onChange={handleCooperativeInputChange}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  ) : (
+                    <span className="font-mono font-medium text-slate-200">{coopData.registration_no}</span>
+                  )}
                 </div>
                 <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
                   <span className="text-[11px] text-slate-400 block mb-0.5">Tax Identification (TIN)</span>
-                  <span className="font-mono font-medium text-slate-200">{coopData.tax_id}</span>
+                  {isEditingCooperative ? (
+                    <input
+                      name="tax_identification_no"
+                      value={cooperativeFormData.tax_identification_no}
+                      onChange={handleCooperativeInputChange}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  ) : (
+                    <span className="font-mono font-medium text-slate-200">{coopData.tax_id}</span>
+                  )}
                 </div>
               </div>
 
               <div className="space-y-2 pt-1 text-slate-300">
                 <div className="flex items-start gap-2 text-xs">
                   <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>{coopData.address}</span>
+                  {isEditingCooperative ? (
+                    <input
+                      name="address"
+                      value={cooperativeFormData.address}
+                      onChange={handleCooperativeInputChange}
+                      placeholder="Cooperative address"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  ) : (
+                    <span>{coopData.address}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 text-xs">
                   <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>{coopData.phone}</span>
+                  {isEditingCooperative ? (
+                    <input
+                      name="contact_phone"
+                      value={cooperativeFormData.contact_phone}
+                      onChange={handleCooperativeInputChange}
+                      placeholder="Contact phone"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  ) : (
+                    <span>{coopData.phone}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 text-xs">
                   <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>{coopData.email}</span>
+                  {isEditingCooperative ? (
+                    <input
+                      type="email"
+                      name="contact_email"
+                      value={cooperativeFormData.contact_email}
+                      onChange={handleCooperativeInputChange}
+                      placeholder="Official email"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  ) : (
+                    <span>{coopData.email}</span>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Fiscal Cycle: {coopData.fiscal_year}</span>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <label className="text-[11px] text-slate-400">
+                    Fiscal Year Starts (MM-DD)
+                    {isEditingCooperative ? (
+                      <input
+                        name="fiscal_year_start"
+                        value={cooperativeFormData.fiscal_year_start}
+                        onChange={handleCooperativeInputChange}
+                        placeholder="01-01"
+                        className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    ) : (
+                      <span className="mt-1 block text-slate-200">{coopData.fiscal_year}</span>
+                    )}
+                  </label>
+                  <label className="text-[11px] text-slate-400">
+                    Base Currency
+                    {isEditingCooperative ? (
+                      <input
+                        name="base_currency"
+                        value={cooperativeFormData.base_currency}
+                        onChange={handleCooperativeInputChange}
+                        className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    ) : (
+                      <span className="mt-1 block text-slate-200">{coopData.currency}</span>
+                    )}
+                  </label>
                 </div>
               </div>
+              {cooperativeFeedback && (
+                <div className={`rounded-lg px-3 py-2 text-xs ${
+                  cooperativeFeedback.type === 'success'
+                    ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-500/30'
+                    : 'bg-rose-950/60 text-rose-200 border border-rose-500/30'
+                }`}>
+                  {cooperativeFeedback.message}
+                </div>
+              )}
             </div>
           </div>
 

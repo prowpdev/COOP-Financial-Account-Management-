@@ -12,7 +12,8 @@ import {
   Sliders,
   Eye,
   Paperclip,
-  ExternalLink
+  ExternalLink,
+  Trash2
 } from 'lucide-react';
 import { JournalEntryImportModal } from './JournalEntryImportModal';
 import { ExcelGridTable, ExcelColumn } from '../common/ExcelGridTable';
@@ -93,8 +94,8 @@ interface AccountingModuleProps {
 
 export type AccountingTabKey =
   | 'overview'
-  | 'reconciliation'
-  | 'general_ledger'
+  // | 'reconciliation'
+  // | 'general_ledger'
   | 'general_journal'
   | 'cash_receipt_journal'
   | 'cash_disbursement_journal'
@@ -133,6 +134,10 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<AccountingTabKey>(initialViewMode || 'overview');
+
+  const [selectJournalIds, setselectJournalIds] = useState<string[]>([]);
+  const [isBatchDeleteModalOpen, setIsBatchDeleteModalOpen] = useState(false);
+  const [isBatchDeleting, setIsBatchDeleting] = useState(false);
 
   useEffect(() => {
     if (propCustomFields) {
@@ -740,6 +745,42 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   ];
   // CDJ
   const cashDisbursementCols: ExcelColumn<any>[] = [
+        {
+    key: 'selected',
+    header: (
+      <div className="flex items-center justify-center gap-2">
+        <span>Select</span>
+
+        {selectJournalIds.length > 0 && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setIsBatchDeleteModalOpen(true);
+            }}
+            className="text-red-500 hover:text-red-700 transition-colors"
+            title={`Delete ${selectJournalIds.length} selected journals`}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+      </div>
+    ),
+    accessor: item => selectJournalIds.includes(item.journal_entry_id),
+    render: (val, item) => (
+      <input
+        type="checkbox"
+        checked={Boolean(val)}
+        onClick={event => event.stopPropagation()}
+        onChange={() => toggleTemplateSelection(item.journal_entry_id)}
+        aria-label={`Select ${item.voucher_number}`}
+        className="accent-emerald-500"
+      />
+    ),
+    width: '40px',
+    align: 'center',
+    sortable: false
+    },
     { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
     {
       key: 'subsidiary_account',
@@ -800,7 +841,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
     {
       key: 'account_code',
-      header: 'Account Code',
+      header: 'Journal Entry',
       width: '230px',
       type: 'text',
       sortable: true,
@@ -871,6 +912,42 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   ];
   // CRJ
   const cashReceiptCols: ExcelColumn<any>[] = [
+    {
+    key: 'selected',
+    header: (
+      <div className="flex items-center justify-center gap-2">
+        <span>Select</span>
+
+        {selectJournalIds.length > 0 && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setIsBatchDeleteModalOpen(true);
+            }}
+            className="text-red-500 hover:text-red-700 transition-colors"
+            title={`Delete ${selectJournalIds.length} selected journals`}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+      </div>
+    ),
+    accessor: item => selectJournalIds.includes(item.journal_entry_id),
+    render: (val, item) => (
+      <input
+        type="checkbox"
+        checked={Boolean(val)}
+        onClick={event => event.stopPropagation()}
+        onChange={() => toggleTemplateSelection(item.journal_entry_id)}
+        aria-label={`Select ${item.voucher_number}`}
+        className="accent-emerald-500"
+      />
+    ),
+    width: '40px',
+    align: 'center',
+    sortable: false
+    },
     { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
     {
       key: 'subsidiary_account',
@@ -900,6 +977,25 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         return ' text-emerald-300 border-emerald-500/0';
       }
     },
+    ...journalCustomFields.map((cf): ExcelColumn<any> => {
+      const key = cf.field_key || cf.field_name || '';
+      const label = cf.label || cf.field_label || key;
+      return {
+        key: `cf_${key}`,
+        header: label,
+        width: '160px',
+        type: 'text',
+        sortable: true,
+        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
+        render: (_, item) => {
+          const val = item.custom_field_values?.[key];
+          if (!hasCustomValue(val)) {
+            return <span className="text-slate-600">-</span>;
+          }
+          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
+        }
+      };
+    }),
     // {
     //   key: 'voucher_number',
     //   header: 'CD',
@@ -931,7 +1027,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
     {
       key: 'account_code',
-      header: 'Account Code',
+      header: 'Journal Entry',
       width: '230px',
       type: 'text',
       sortable: true,
@@ -980,28 +1076,50 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     //   badgeColor: () => 'bg-slate-800 text-slate-300 border-slate-700'
     // },
     // { key: 'branch_name', header: 'Branch', width: '140px', type: 'text', sortable: true },
-    ...journalCustomFields.map((cf): ExcelColumn<any> => {
-      const key = cf.field_key || cf.field_name || '';
-      const label = cf.label || cf.field_label || key;
-      return {
-        key: `cf_${key}`,
-        header: label,
-        width: '160px',
-        type: 'text',
-        sortable: true,
-        accessor: (item) => formatCustomFieldText(item.custom_field_values?.[key]),
-        render: (_, item) => {
-          const val = item.custom_field_values?.[key];
-          if (!hasCustomValue(val)) {
-            return <span className="text-slate-600">-</span>;
-          }
-          return <span className="text-xs text-slate-200">{formatCustomFieldText(val)}</span>;
-        }
-      };
-    })
+    
   ];
+  const toggleTemplateSelection = (templateId: string) => {
+  setselectJournalIds(current => current.includes(templateId)
+    ? current.filter(id => id !== templateId)
+    : [...current, templateId]);
+};
   const generalJournalCols: ExcelColumn<any>[] = [
+  {
+  key: 'selected',
+  header: (
+    <div className="flex items-center justify-center gap-2">
+      <span>Select</span>
 
+      {selectJournalIds.length > 0 && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            setIsBatchDeleteModalOpen(true);
+          }}
+          className="text-red-500 hover:text-red-700 transition-colors"
+          title={`Delete ${selectJournalIds.length} selected journals`}
+        >
+          <Trash2 size={16} />
+        </button>
+      )}
+    </div>
+  ),
+  accessor: item => selectJournalIds.includes(item.journal_entry_id),
+  render: (val, item) => (
+    <input
+      type="checkbox"
+      checked={Boolean(val)}
+      onClick={event => event.stopPropagation()}
+      onChange={() => toggleTemplateSelection(item.journal_entry_id)}
+      aria-label={`Select ${item.voucher_number}`}
+      className="accent-emerald-500"
+    />
+  ),
+  width: '40px',
+  align: 'center',
+  sortable: false
+  },
     { key: 'posting_date', header: 'Date', width: '115px', type: 'date', align: 'center', sortable: true },
     {
       key: 'subsidiary_account',
@@ -1024,10 +1142,10 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       align: 'center',
       sortable: true,
       badgeColor: (val) => {
-        const v = String(val || '').toUpperCase();
-        if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-        if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-        return 'bg-blue-500/20 text-blue-300 border-blue-500/30';
+        // const v = String(val || '').toUpperCase();
+        // if (v.includes('-OR-') || v.startsWith('OR')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+        // if (v.includes('-CD-') || v.startsWith('CD')) return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+        return 'text-emerald-300 border-emerald-500/0';
       }
     },
 
@@ -1064,7 +1182,7 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     // { key: 'account_name', header: 'Account Title', width: '230px', type: 'text', sortable: true },
     {
       key: 'account_code',
-      header: 'Journal Entries',
+      header: 'Journal Entry',
       width: '230px',
       type: 'text',
       sortable: true,
@@ -1406,6 +1524,30 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   const [isDeleteModalActive, setIsDeleteModalActive] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [journalId, setJournalId] = useState<boolean>(false);
+  const [referenceId, setReferenceId] = useState<boolean>(false);
+
+  const confirmBatchDelete = async () => {
+    setIsBatchDeleting(true);
+    setNotice(null);
+    try {
+      const result = await api.deleteJournalEntries(selectJournalIds);
+      if (!result.success) {
+        throw new Error(result.message || 'Failed to delete selected journal entries.');
+      }
+
+      setNotice(result.message || `Successfully deleted ${selectJournalIds.length} journal entries.`);
+      setNoticeType('success');
+      setselectJournalIds([]);
+      setIsBatchDeleteModalOpen(false);
+      await loadJournals();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+      setNoticeType('error');
+      setIsBatchDeleteModalOpen(false);
+    } finally {
+      setIsBatchDeleting(false);
+    }
+  };
 
   const deleteJournalEntry = async (entry: JournalEntry) => {
     if (!canEditJournals) {
@@ -1413,7 +1555,9 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
     }
 
     const voucherNumber = entry.voucher_number || entry.id;
+    const referenceId = entry.reference_id || entry.voucher_number || entry.id;
     setJournalId(voucherNumber);
+    setReferenceId(referenceId);
     setIsDeleteModalActive(true);
     if(!isDeleteModalActive) return;
     
@@ -2710,12 +2854,22 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
         <ConfirmationModal
           isOpen={isDeleteModalActive}
           title="Delete Journal"
-          message={`Are you sure you want to delete ${journalId}? This action cannot be easily undone.`}
+          message={`Are you sure you want to delete entire ${referenceId} entry ? This action cannot be easily undone.`}
           confirmText="Delete Journal"
           type="danger"
           loading={isDeleting}
           onConfirm={confirm_delete_journal}
           onCancel={() => setIsDeleteModalActive(false)}
+        />
+        <ConfirmationModal
+          isOpen={isBatchDeleteModalOpen}
+          title="Delete Selected Journals"
+          message={`Are you sure you want to permanently delete selected journal ${selectJournalIds.length === 1 ? 'entry' : 'entries'}? This action cannot be easily undone.`}
+          confirmText="Delete Selected"
+          type="danger"
+          loading={isBatchDeleting}
+          onConfirm={confirmBatchDelete}
+          onCancel={() => setIsBatchDeleteModalOpen(false)}
         />
       </>
     </div>

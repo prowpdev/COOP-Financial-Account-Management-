@@ -2471,6 +2471,14 @@ router.get(['/cooperatives', '/config/cooperatives', '/public/cooperatives'], (r
   res.json({ success: true, data: cooperatives });
 });
 
+router.get('/coop/:id', (req: Request, res: Response) => {
+  const cooperative = (db.getTable('cooperatives') || []).find(item => item.id === req.params.id);
+  if (!cooperative) {
+    return res.status(404).json({ success: false, message: 'Cooperative not found.' });
+  }
+  res.json({ success: true, data: cooperative });
+});
+
 // POST register new cooperative institution
 router.post(['/cooperatives', '/config/cooperatives', '/public/cooperative', '/public/cooperatives', '/cooperative/register'], (req: Request, res: Response) => {
   const {
@@ -2524,6 +2532,74 @@ router.post(['/cooperatives', '/config/cooperatives', '/public/cooperative', '/p
     message: `Cooperative "${newCoop.name}" registered successfully.`,
     data: newCoop
   });
+});
+
+router.put('/config/coop/update/:id', (req: Request, res: Response) => {
+  const cooperativeId = req.params.id;
+  const cooperative = (db.getTable('cooperatives') || []).find(item => item.id === cooperativeId);
+  if (!cooperative) {
+    return res.status(404).json({ success: false, message: 'Cooperative not found.' });
+  }
+
+  const requesterId = req.headers['x-user-id'];
+  const requester = typeof requesterId === 'string'
+    ? (db.getTable('users') || []).find(user => user.id === requesterId)
+    : undefined;
+  if (!requester || requester.cooperative_id !== cooperativeId) {
+    return res.status(403).json({ success: false, message: 'You can only update your assigned cooperative.' });
+  }
+
+  const inputFields = [
+    'name',
+    'cda_registration_no',
+    'tax_identification_no',
+    'address',
+    'contact_phone',
+    'contact_email',
+    'fiscal_year_start',
+    'base_currency'
+  ];
+  for (const field of inputFields) {
+    if (req.body[field] !== undefined && typeof req.body[field] !== 'string') {
+      return res.status(422).json({ success: false, message: `${field} must be a string.` });
+    }
+  }
+
+  const name = String(req.body.name || '').trim();
+  if (!name) {
+    return res.status(422).json({ success: false, message: 'Cooperative name is required.' });
+  }
+
+  const updated = {
+    ...cooperative,
+    name,
+    cda_registration_no: String(req.body.cda_registration_no || '').trim(),
+    registration_no: String(req.body.cda_registration_no || '').trim(),
+    tax_identification_no: String(req.body.tax_identification_no || '').trim(),
+    tax_identification_number: String(req.body.tax_identification_no || '').trim(),
+    address: String(req.body.address || '').trim(),
+    contact_phone: String(req.body.contact_phone || '').trim(),
+    phone: String(req.body.contact_phone || '').trim(),
+    contact_email: String(req.body.contact_email || '').trim(),
+    email: String(req.body.contact_email || '').trim(),
+    fiscal_year_start: String(req.body.fiscal_year_start || '').trim(),
+    base_currency: String(req.body.base_currency || '').trim(),
+    currency: String(req.body.base_currency || '').trim(),
+    updated_at: new Date().toISOString()
+  };
+
+  db.update('cooperatives', item => item.id === cooperativeId, () => updated);
+  db.recordAudit(
+    `Cooperative Updated: ${updated.name}`,
+    cooperative,
+    updated,
+    requester.full_name || requester.username || 'Cooperative User',
+    'Updated cooperative details from the user profile',
+    requester.branch_id,
+    requester.id
+  );
+
+  res.json({ success: true, message: 'Cooperative updated successfully.', data: updated });
 });
 
 // GET branches (enriched with assigned cooperative)

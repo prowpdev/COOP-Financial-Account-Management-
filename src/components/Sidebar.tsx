@@ -98,14 +98,14 @@ export const MEMBERS_SUBPAGES: SidebarSubpageItem<MembersViewMode>[] = [
 export const ACCOUNTING_SUBPAGES: SidebarSubpageItem<AccountingTabKey>[] = [
   { id: 'overview', label: 'Accounting Overview', icon: Activity },
   // { id: 'reconciliation', label: 'GL Reconciliation', icon: Scale, badge: 'Auto' },
-  { id: 'general_ledger', label: 'General Ledger', icon: Layers },
+  // { id: 'general_ledger', label: 'General Ledger', icon: Layers },
   { id: 'general_journal', label: 'General Journal', icon: FileSpreadsheet },
   { id: 'cash_receipt_journal', label: 'Cash Receipt Journal', icon: ArrowDownLeft, badge: 'CRJ' },
   { id: 'cash_disbursement_journal', label: 'Cash Disbursement Journal', icon: ArrowUpRight, badge: 'CDJ' },
-  { id: 'voucher_cards', label: 'Voucher Cards', icon: LayoutGrid },
+  // { id: 'voucher_cards', label: 'Voucher Cards', icon: LayoutGrid },
   { id: 'account_report', label: 'Account Ledger Report', icon: FileText },
-  { id: 'mappings', label: 'GL Mappings', icon: ArrowLeftRight },
-  { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark },
+  // { id: 'mappings', label: 'GL Mappings', icon: ArrowLeftRight },
+  // { id: 'cash_banks', label: 'Cash & Banks', icon: Landmark },
   // { id: 'notes', label: 'Notes', icon: FileSpreadsheet },
 ];
 

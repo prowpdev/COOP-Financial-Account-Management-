@@ -212,14 +212,18 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       key: 'changed_by',
       header: 'Operator',
       width: '160px',
-      render: value => (
-        <div className="flex items-center space-x-1.5 whitespace-nowrap">
-          <div className="w-5 h-5 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] font-bold text-slate-300">
-            {value?.charAt(0) || 'U'}
+      render: (value,item) => {
+        // console.log(item);
+        
+          return(
+          <div className="flex items-center space-x-1.5 whitespace-nowrap">
+            <div className=" w-5 h-5 rounded-full bg-emerald-800 border border-slate-700 flex items-center justify-center text-[10px] font-bold text-slate-300">
+              {value?.charAt(0) || 'U'}
+            </div>
+            <span className="font-medium text-slate-200">{value || 'System'}</span>
           </div>
-          <span className="font-medium text-slate-200">{value || 'System'}</span>
-        </div>
-      )
+        )
+      }
     },
     {
       key: 'old_value',
