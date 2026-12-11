@@ -284,7 +284,7 @@ export const AccountingOverviewDashboard: React.FC<AccountingOverviewDashboardPr
       </div>
 
       {/* Equilibrium & Accounting Equation Status Bar */}
-      <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="hidden bg-slate-950 p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center space-x-3">
           <div className={`p-2.5 rounded-xl border ${
             isEquilibrium
@@ -293,7 +293,7 @@ export const AccountingOverviewDashboard: React.FC<AccountingOverviewDashboardPr
           }`}>
             <Scale className="w-5 h-5" />
           </div>
-          <div>
+          <div className="">
             <div className="flex items-center space-x-2">
               <h4 className="text-sm font-bold text-white">General Ledger Equilibrium</h4>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${

@@ -21,6 +21,7 @@ import { api } from '../../services/api';
 
 export interface JournalEntryImportModalProps {
   isOpen: boolean;
+  importVoucherType: 'JV' | 'OR' | 'CD';
   onClose: () => void;
   accounts: Account[];
   branches: Branch[];
@@ -228,6 +229,7 @@ const getHeaderMapping = (header: string): { target: JournalColumnTarget | null;
     voucher_number: 'voucher_number',
     voucher_no: 'voucher_number',
     voucher: 'voucher_number',
+    transaction_id: 'voucher_number',
     reference: 'voucher_number',
     jv: 'jv_number',
     jv_no: 'jv_number',
@@ -241,6 +243,7 @@ const getHeaderMapping = (header: string): { target: JournalColumnTarget | null;
     official_receipt_no: 'or_number',
     receipt_no: 'or_number',
     voucher_type: 'voucher_type',
+    transaction_type: 'voucher_type',
     journal_type: 'voucher_type',
     type: 'voucher_type',
     book: 'voucher_type',
@@ -306,6 +309,7 @@ const getHeaderMapping = (header: string): { target: JournalColumnTarget | null;
 
 export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = ({
   isOpen,
+  importVoucherType,
   onClose,
   accounts,
   branches,
@@ -499,13 +503,6 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
       : '';
   };
 
-  const normalizeVoucherType = (raw: string): 'JV' | 'OR' | 'CD' => {
-    const u = String(raw || 'JV').trim().toUpperCase();
-    if (u === 'OR' || u === 'CRJ' || u.includes('RECEIPT')) return 'OR';
-    if (u === 'CD' || u === 'CDV' || u === 'CDJ' || u.includes('DISBURSE')) return 'CD';
-    return 'JV';
-  };
-
   const groupedVouchers = useMemo((): GroupedVoucherPreview[] => {
     if (parsedCsv.rows.length === 0 || columnMappings.length === 0) return [];
     const parsedLines: ParsedCsvLine[] = [];
@@ -561,10 +558,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
       const orNumber = mappedValue('or_number');
       const explicitVoucherNo = mappedValue('voucher_number');
       const effectiveVoucherNo = explicitVoucherNo || jvNumber || orNumber;
-      const explicitVoucherType = mappedValue('voucher_type');
-      const inferredVoucherType = explicitVoucherType
-        ? normalizeVoucherType(explicitVoucherType)
-        : (orNumber && !jvNumber ? 'OR' : 'JV');
+      const inferredVoucherType = importVoucherType;
 
       const subsidiaryMapping = columnMappings.find(mapping => mapping.targetCategory === 'standard' && mapping.targetField === 'subsidiary_id');
       const subsidiaryId = mappedValue('subsidiary_id');
@@ -775,7 +769,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     });
 
     return previews;
-  }, [parsedCsv, columnMappings, accountLookup, memberLookup, branchLookup, defaultBranchId, branches]);
+  }, [parsedCsv, columnMappings, accountLookup, memberLookup, branchLookup, defaultBranchId, branches, importVoucherType]);
 
   const stats = useMemo(() => {
     const total = groupedVouchers.length;
@@ -968,7 +962,9 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
           subsidiary_id: l.subsidiary_id || l.resolvedMember?.id || undefined
         }))
       }));
-
+      // console.log(payloadEntries);
+      // return;
+      
       const res = await api.importJournalsCsv({
         entries: payloadEntries,
         custom_field_definitions: newCustomFieldDefinitions,
@@ -991,6 +987,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
       setSubmitError(err.message || 'Failed to import journal vouchers. Please verify open periods and GL codes.');
     } finally {
       setIsSubmitting(false);
+      onClose()
     }
   };
 
@@ -1048,43 +1045,43 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
     `₱${(Number(val) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl sm:rounded-3xl w-full max-w-5xl max-h-[94vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Top Header */}
-        <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between bg-slate-900">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-800 flex items-start sm:items-center justify-between gap-3 bg-slate-900">
+          <div className="flex items-center space-x-3 min-w-0">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-white flex items-center space-x-2">
-                <span>Import Journal Entries (CSV Batch)</span>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-x-2">
+                <span>Import {importVoucherType} Entries (CSV Batch)</span>
                 <span className="text-[11px] font-mono text-emerald-400">
-                  · JV / OR / CDV
+                  · {importVoucherType}
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
-                Multi-entry double-entry voucher import with Debit/Credit balance preview and automatic Journal custom field creation
+                Imports only {importVoucherType} vouchers. This selected type overrides any transaction_type values in the CSV.
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition cursor-pointer"
+            className="p-2 shrink-0 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {/* Instructions + Template Download */}
           <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center space-x-2 text-xs font-bold text-emerald-400">
                 <Info className="w-4 h-4 shrink-0" />
-                <span>Multi-Entry Grouping & Recognized Columns</span>
+                <span>{importVoucherType} Import & Recognized Columns</span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 Supports <span className="font-mono text-slate-200">Date of Transaction, OR, JV, Particulars, Received From</span>, plus multi-line (<span className="font-mono text-slate-200">Account Code, Debit, Credit</span>) or wide (<span className="font-mono text-slate-200">debit_account, credit_account</span>) rows. Non-major columns are automatically registered as Journal Entry custom fields if not yet existing.
@@ -1109,6 +1106,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
               </label>
               <select
                 value={defaultBranchId}
+                disabled
                 onChange={(e) => setDefaultBranchId(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
               >
@@ -1363,7 +1361,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
           {groupedVouchers.length > 0 && (
             <div className="space-y-3">
               {/* Batch Balance Summary Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
                   <div className="text-[11px] text-slate-400 uppercase tracking-wide">Vouchers & Lines</div>
                   <div className="mt-1 text-sm font-bold text-white font-mono tabular-nums">
@@ -1603,7 +1601,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-800 bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-800 bg-slate-900 flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-between gap-3">
           <div className="flex items-center space-x-2 text-xs text-slate-400">
             <Scale className="w-4 h-4 text-emerald-400" />
             <span>
@@ -1613,7 +1611,7 @@ export const JournalEntryImportModal: React.FC<JournalEntryImportModalProps> = (
             </span>
           </div>
 
-          <div className="flex items-center space-x-2.5">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2.5">
             <button
               type="button"
               onClick={onClose}

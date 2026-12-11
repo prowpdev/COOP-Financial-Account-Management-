@@ -37,6 +37,7 @@ export interface ExcelColumn<T> {
   width?: string;
   minWidth?: string;
   sortable?: boolean;
+  hidden?: boolean;
   filterable?: boolean;
   editable?: boolean;
   align?: 'left' | 'center' | 'right';
@@ -135,9 +136,11 @@ export function ExcelGridTable<T extends Record<string, any>>({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>(defaultSortDir);
 
   const [notice, setNotice] = useState<string | null>(null);
+
   const [visibleColumns, setVisibleColumns] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     columns.forEach(c => {
+      // init[c.key] = c.hidden !== true;
       init[c.key] = true;
     });
     return init;
@@ -196,6 +199,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
   // Filtered & Sorted columns
   const activeCols = useMemo(() => {
     return columns.filter(c => visibleColumns[c.key] !== false);
+    // return columns.filter(c => visibleColumns[c.key] ?? c.hidden !== true);
   }, [columns, visibleColumns]);
 
   // Filter and Sort Data
@@ -667,6 +671,7 @@ export function ExcelGridTable<T extends Record<string, any>>({
                     >
                       <input
                         type="checkbox"
+                        // checked={visibleColumns[col.key] ?? col.hidden !== true}
                         checked={visibleColumns[col.key] !== false}
                         onChange={e =>
                           setVisibleColumns(prev => ({
@@ -1006,12 +1011,14 @@ export function ExcelGridTable<T extends Record<string, any>>({
                     )}
 
                     {/* Data Cells */}
+                    
                     {activeCols.map((col, colIndex) => {
                       const val = getVal(item, col);
                       const isCellActive =
                         activeCell?.rowIndex === rowIndex && activeCell?.colKey === col.key;
                       const isCellEditing =
                         editingCell?.rowId === rowId && editingCell?.colKey === col.key;
+                        
 
                       return (
                         <td
